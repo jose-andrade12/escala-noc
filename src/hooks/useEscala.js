@@ -178,7 +178,13 @@ export function useEscala(user) {
       cred = await createUserWithEmailAndPassword(auth, email, novaSenha);
     } catch (err) {
       if (err.code === 'auth/email-already-in-use') {
-        cred = await signInWithEmailAndPassword(auth, email, novaSenha);
+        try {
+          cred = await signInWithEmailAndPassword(auth, email, novaSenha);
+        } catch {
+          throw new Error(
+            'Este e-mail já possui uma senha anterior cadastrada no sistema. Use "Esqueci minha senha" na aba Entrar ou peça ao gestor para redefinir seu acesso.'
+          );
+        }
       } else {
         throw err;
       }
