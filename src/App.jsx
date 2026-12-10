@@ -148,7 +148,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl">
-          <Shield className="w-12 h-12 text-indigo-400 mx-auto mb-4"/>
+          <Shield className="w-12 h-12 text-indigo-400 mx-auto mb-4" />
           <h1 className="text-xl font-bold text-white mb-2">Gestão de Escala 4x2 • NOC 24x7</h1>
           <p className="text-sm text-slate-400 mb-6">
             Entre com sua conta Google corporativa para acessar ou gerenciar os turnos.
@@ -157,7 +157,7 @@ export default function App() {
             onClick={() => signInWithPopup(auth, googleProvider)}
             className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl transition"
           >
-            <LogIn className="w-4 h-4"/> Entrar com Google
+            <LogIn className="w-4 h-4" /> Entrar com Google
           </button>
         </div>
       </div>
@@ -172,7 +172,7 @@ export default function App() {
       <header className="flex flex-wrap items-center justify-between gap-3 mb-5 bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center">
-            <Shield className="w-5 h-5 text-indigo-400"/>
+            <Shield className="w-5 h-5 text-indigo-400" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -191,7 +191,7 @@ export default function App() {
             onClick={() => setMesAtual((m) => (m.mes === 0 ? { ano: m.ano - 1, mes: 11 } : { ...m, mes: m.mes - 1 }))}
             className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300"
           >
-            <ChevronLeft className="w-4 h-4"/>
+            <ChevronLeft className="w-4 h-4" />
           </button>
           <span className="text-xs font-semibold capitalize px-3 min-w-[125px] text-center">
             {nomeMes} {mesAtual.ano}
@@ -200,7 +200,7 @@ export default function App() {
             onClick={() => setMesAtual((m) => (m.mes === 11 ? { ano: m.ano + 1, mes: 0 } : { ...m, mes: m.mes + 1 }))}
             className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300"
           >
-            <ChevronRight className="w-4 h-4"/>
+            <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
@@ -211,7 +211,7 @@ export default function App() {
               onClick={popularEquipeInicial}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
             >
-              <Database className="w-3.5 h-3.5"/> Importar Padrão (14)
+              <Database className="w-3.5 h-3.5" /> Importar Padrão (14)
             </button>
           )}
 
@@ -221,14 +221,14 @@ export default function App() {
                 onClick={() => setModalEdicao({ modo: 'lote', data: dataInspecao })}
                 className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
               >
-                <CalendarPlus className="w-3.5 h-3.5"/> Lançar Férias/Ausência
+                <CalendarPlus className="w-3.5 h-3.5" /> Lançar Férias/Ausência
               </button>
 
               <button
                 onClick={() => setModalEquipe(true)}
                 className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
               >
-                <Users className="w-3.5 h-3.5"/> Gerenciar Equipe
+                <Users className="w-3.5 h-3.5" /> Gerenciar Equipe
               </button>
 
               <button
@@ -240,7 +240,7 @@ export default function App() {
                 title="Limpar exceções manuais do mês"
                 className="flex items-center gap-1.5 bg-slate-800 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-800 text-slate-300 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700 transition"
               >
-                <Trash2 className="w-3.5 h-3.5"/> Limpar Mês
+                <Trash2 className="w-3.5 h-3.5" /> Limpar Mês
               </button>
             </>
           )}
@@ -250,14 +250,14 @@ export default function App() {
             title="Atualizar visão para hoje"
             className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
           >
-            <RefreshCw ${atualizando ''}`} 'animate-spin : ? className="{`w-3.5" h-3.5 text-indigo-400'/> Atualizar
+            <RefreshCw className={`w-3.5 h-3.5 text-indigo-400 ${atualizando ? 'animate-spin' : ''}`} /> Atualizar
           </button>
 
           <button
             onClick={exportarCSV}
             className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
           >
-            <Download className="w-3.5 h-3.5"/> CSV
+            <Download className="w-3.5 h-3.5" /> CSV
           </button>
 
           <button
@@ -265,7 +265,7 @@ export default function App() {
             title="Baixar Backup JSON"
             className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
           >
-            <Database className="w-3.5 h-3.5"/> Backup
+            <Database className="w-3.5 h-3.5" /> Backup
           </button>
 
           {isAdmin && (
@@ -276,7 +276,7 @@ export default function App() {
                 title="Restaurar Backup JSON"
                 className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700"
               >
-                <Upload className="w-3.5 h-3.5"/>
+                <Upload className="w-3.5 h-3.5" />
               </button>
             </>
           )}
@@ -286,7 +286,7 @@ export default function App() {
             title="Sair"
             className="p-2 bg-slate-950 hover:bg-slate-800 text-slate-400 rounded-xl border border-slate-800"
           >
-            <LogOut className="w-3.5 h-3.5"/>
+            <LogOut className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
@@ -298,7 +298,7 @@ export default function App() {
       )}
 
       {/* Visão Agora */}
-      <CoveragePanel dataSelecionada="{dataInspecao}" equipe="{equipe}" excecoesMap="{excecoesMap}"/>
+      <CoveragePanel dataSelecionada={dataInspecao} equipe={equipe} excecoesMap={excecoesMap} />
 
       {/* 4 Cards de KPIs */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 mb-5">
@@ -313,7 +313,7 @@ export default function App() {
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center">
-            <AlertTriangle className="w-5 h-5 text-amber-400"/>
+            <AlertTriangle className="w-5 h-5 text-amber-400" />
           </div>
         </div>
 
@@ -327,7 +327,7 @@ export default function App() {
               </div>
             </div>
             <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center">
-              <Laptop className="w-5 h-5 text-purple-400"/>
+              <Laptop className="w-5 h-5 text-purple-400" />
             </div>
           </div>
           <div className="w-full h-1.5 bg-emerald-500/40 rounded-full mt-2.5 overflow-hidden flex justify-end">
@@ -346,7 +346,7 @@ export default function App() {
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-pink-500/10 border border-pink-500/30 flex items-center justify-center">
-            <Palmtree className="w-5 h-5 text-pink-400"/>
+            <Palmtree className="w-5 h-5 text-pink-400" />
           </div>
         </div>
 
@@ -359,7 +359,7 @@ export default function App() {
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
-            <Activity className="w-5 h-5 text-emerald-400"/>
+            <Activity className="w-5 h-5 text-emerald-400" />
           </div>
         </div>
       </section>
@@ -391,7 +391,7 @@ export default function App() {
 
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"/>
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Buscar analista..."
@@ -542,7 +542,10 @@ export default function App() {
       </div>
 
       {modalEdicao && (
-        <EditModal alvo="{modalEdicao}" equipe="{equipe}" onClose="{()"> setModalEdicao(null)}
+        <EditModal
+          alvo={modalEdicao}
+          equipe={equipe}
+          onClose={() => setModalEdicao(null)}
           onSaveSingle={salvarExcecao}
           onRestore={removerExcecao}
           onSaveRange={lancarPeriodo}
@@ -550,7 +553,9 @@ export default function App() {
       )}
 
       {modalEquipe && (
-        <TeamModal equipe="{equipe}" onClose="{()"> setModalEquipe(false)}
+        <TeamModal
+          equipe={equipe}
+          onClose={() => setModalEquipe(false)}
           onSaveMember={salvarMembroEquipe}
           onDeleteMember={removerMembroEquipe}
           onLoadDefault={popularEquipeInicial}
