@@ -1,19 +1,21 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
-  ChevronLeft, ChevronRight, LogIn, LogOut, CalendarPlus, Users,
+  ChevronLeft, ChevronRight, LogOut, CalendarPlus, Users,
   Download, Upload, Trash2, RefreshCw, Search, Shield, AlertTriangle,
-  Laptop, Palmtree, Activity, Database
+  Laptop, Palmtree, Activity, Database, ChevronDown, X, Camera, Lock
 } from 'lucide-react';
-import { auth, googleProvider, ADMIN_EMAILS } from './services/firebase';
+import { auth } from './services/firebase';
 import { useEscala } from './hooks/useEscala';
 import {
   TURNOS, STATUS_CONFIG, calcularStatusDia, formatDateISO,
-  avaliarDiaGeral, calcularKPIsMes
+  avaliarDiaPorFiltro, calcularKPIsMes
 } from './utils/scheduleEngine';
+import LoginScreen from './components/LoginScreen';
 import CoveragePanel from './components/CoveragePanel';
 import EditModal from './components/EditModal';
 import TeamModal from './components/TeamModal';
+import { ChangePasswordModal, UpdatePhotoModal } from './components/ProfileModals';
 
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -26,10 +28,21 @@ export default function App() {
   });
   const [dataInspecao, setDataInspecao] = useState(() => formatDateISO(new Date()));
   const [filtroTurno, setFiltroTurno] = useState('todos');
+
+  // Menu suspenso digitável para analista
   const [buscaAnalista, setBuscaAnalista] = useState('');
+  const [analistaSelecionadoId, setAnalistaSelecionadoId] = useState('');
+  const [dropdownAberto, setDropdownAberto] = useState(false);
+  const dropdownRef = useRef(null);
+
+  // Filtro de dias com alerta
   const [apenasAlertas, setApenasAlertas] = useState(false);
+  const [nivelAlertaFiltro, setNivelAlertaFiltro] = useState('todos_alertas'); // 'todos_alertas' | 'critico'
+
   const [modalEdicao, setModalEdicao] = useState(null);
   const [modalEquipe, setModalEquipe] = useState(false);
+  const [modalSenha, setModalSenha] = useState(false);
+  const [modalFoto, setModalFoto] = useState(false);
   const [atualizando, setAtualizando] = useState(false);
   const fileInputRef = useRef(null);
 
@@ -40,11 +53,24 @@ export default function App() {
     });
   }, []);
 
-  const isAdmin = Boolean(user && ADMIN_EMAILS.includes(user.email));
+  useEffect(() => {
+    const fecharFora = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setDropdownAberto(false);
+      }
+    };
+    document.addEventListener('mousedown', fecharFora);
+    return () => document.removeEventListener('mousedown', fecharFora);
+  }, []);
+
   const {
-    equipe, excecoesMap, loading, erroFirebase,
-    salvarExcecao, removerExcecao, lancarPeriodo, limparExcecoesMes,
-    salvarMembroEquipe, removerMembroEquipe, popularEquipeInicial, restaurarBackupJSON
+    isAdmin, perfilAtual, equipe, excecoesMap, usuariosAutorizados,
+    loading, erroAcesso, erroFirebase,
+    ativarContaComToken, alterarSenhaPropria, atualizarFotoPropria,
+    salvarExcecao, removerExcecao, aplicarSequencia4x2APartirDe,
+    lancarPeriodo, limparExcecoesMes, salvarMembroEquipe,
+    reordenarAnalistas, alternarBloqueioAcesso, regenerarTokenAcesso,
+    removerMembroEquipe, popularEquipeInicial, restaurarBackupJSON
   } = useEscala(user);
 
   const diasDoMes = useMemo(() => {
@@ -52,7 +78,7 @@ export default function App() {
     return Array.from({ length: total }, (_, i) => {
       const d = new Date(mesAtual.ano, mesAtual.mes, i + 1);
       const iso = formatDateISO(d);
-      const resumo = avaliarDiaGeral(equipe, iso, excecoesMap);
+      const resumo = avaliarDiaPorFiltro(equipe, iso, excecoesMap, filtroTurno);
       return {
         dia: i + 1,
         semana: DIAS_SEMANA[d.getDay()],
@@ -61,28 +87,44 @@ export default function App() {
         cobertura: resumo,
       };
     });
-  }, [mesAtual, equipe, excecoesMap]);
+  }, [mesAtual, equipe, excecoesMap, filtroTurno]);
 
   const diasFiltrados = useMemo(() => {
     if (!apenasAlertas) return diasDoMes;
-    return diasDoMes.filter((d) => d.cobertura.nivel !== 'verde');
-  }, [diasDoMes, apenasAlertas]);
+    return diasDoMes.filter((d) => {
+      if (nivelAlertaFiltro === 'critico') return d.cobertura.nivel === 'vermelho';
+      return d.cobertura.nivel === 'vermelho' || d.cobertura.nivel === 'amarelo';
+    });
+  }, [diasDoMes, apenasAlertas, nivelAlertaFiltro]);
 
   const kpis = useMemo(() => calcularKPIsMes(diasDoMes, equipe, excecoesMap), [diasDoMes, equipe, excecoesMap]);
+
+  // Opções filtradas no menu suspenso de analistas
+  const opcoesDropdownAnalistas = useMemo(() => {
+    const termo = buscaAnalista.trim().toLowerCase();
+    return equipe.filter((a) => {
+      const matchTurno = filtroTurno === 'todos' || a.turno === filtroTurno;
+      const matchNome = !termo || a.nome.toLowerCase().includes(termo);
+      return matchTurno && matchNome;
+    });
+  }, [equipe, filtroTurno, buscaAnalista]);
 
   const gruposTurnos = useMemo(() => {
     const turnosBase = filtroTurno === 'todos' ? TURNOS : TURNOS.filter((t) => t.id === filtroTurno);
     return turnosBase
       .map((t) => {
-        const membros = equipe.filter(
-          (a) =>
-            a.turno === t.id &&
-            a.nome.toLowerCase().includes(buscaAnalista.trim().toLowerCase())
-        );
+        const membros = equipe.filter((a) => {
+          if (a.turno !== t.id) return false;
+          if (analistaSelecionadoId) return a.id === analistaSelecionadoId;
+          if (buscaAnalista.trim()) {
+            return a.nome.toLowerCase().includes(buscaAnalista.trim().toLowerCase());
+          }
+          return true;
+        });
         return { ...t, membros };
       })
       .filter((g) => g.membros.length > 0);
-  }, [equipe, filtroTurno, buscaAnalista]);
+  }, [equipe, filtroTurno, analistaSelecionadoId, buscaAnalista]);
 
   const analistasVisiveis = useMemo(() => gruposTurnos.flatMap((g) => g.membros), [gruposTurnos]);
 
@@ -141,70 +183,106 @@ export default function App() {
   };
 
   if (!authReady) {
-    return <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">Carregando...</div>;
+    return <div className="min-h-screen bg-[#060d1f] text-blue-200 flex items-center justify-center">Carregando...</div>;
   }
 
   if (!user) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl">
-          <Shield className="w-12 h-12 text-indigo-400 mx-auto mb-4" />
-          <h1 className="text-xl font-bold text-white mb-2">Gestão de Escala 4x2 • NOC 24x7</h1>
-          <p className="text-sm text-slate-400 mb-6">
-            Entre com sua conta Google corporativa para acessar ou gerenciar os turnos.
-          </p>
-          <button
-            onClick={() => signInWithPopup(auth, googleProvider)}
-            className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl transition"
-          >
-            <LogIn className="w-4 h-4" /> Entrar com Google
-          </button>
-        </div>
-      </div>
-    );
+    return <LoginScreen erroAcesso={erroAcesso} onAtivarToken={ativarContaComToken} />;
+  }
+
+  if (!perfilAtual) {
+    return <div className="min-h-screen bg-[#060d1f] text-blue-200 flex items-center justify-center">Validando credenciais...</div>;
   }
 
   const nomeMes = new Date(mesAtual.ano, mesAtual.mes, 1).toLocaleDateString('pt-BR', { month: 'long' });
+  const isLoginSenha = user.providerData?.some((p) => p.providerId === 'password');
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-3 md:p-5">
+    <div className="min-h-screen bg-[#060d1f] text-slate-100 p-3 md:p-5">
       {/* Barra Superior */}
-      <header className="flex flex-wrap items-center justify-between gap-3 mb-5 bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center">
-            <Shield className="w-5 h-5 text-indigo-400" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base md:text-lg font-bold text-white">Gestão de Escala 4x2</h1>
-              <span className="text-[10px] font-bold bg-indigo-600 text-white px-2 py-0.5 rounded-full">NOC 24×7</span>
+      <header className="flex flex-wrap items-center justify-between gap-3 mb-5 bg-[#0b1736] border border-blue-900/60 rounded-2xl px-4 py-3 shadow-lg">
+        {/* Identidade do Sistema + Card de Perfil do Usuário */}
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center">
+              <Shield className="w-5 h-5 text-blue-400" />
             </div>
-            <p className="text-[11px] text-slate-400">
-              Monitoramento & Observabilidade • {isAdmin ? 'Gestor (Edição)' : 'Visualização'}
-            </p>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base md:text-lg font-bold text-white">Gestão de Escala 4×2</h1>
+                <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">NOC 24×7</span>
+              </div>
+              <p className="text-[11px] text-blue-200/70">
+                Monitoramento & Observabilidade •{' '}
+                <strong className={isAdmin ? 'text-cyan-300' : 'text-emerald-300'}>
+                  {isAdmin ? 'Visão Gestão (Edição)' : 'Visão Analista (Somente Leitura)'}
+                </strong>
+              </p>
+            </div>
+          </div>
+
+          {/* Card de Perfil do Usuário Logado (Foto, Nome, E-mail) */}
+          <div className="flex items-center gap-2.5 bg-[#060d1f] border border-blue-800/70 rounded-xl px-3 py-1.5">
+            <button
+              type="button"
+              onClick={() => setModalFoto(true)}
+              title="Alterar foto de perfil"
+              className="relative group shrink-0"
+            >
+              {perfilAtual.fotoUrl ? (
+                <img
+                  src={perfilAtual.fotoUrl}
+                  alt={perfilAtual.nome}
+                  className="w-9 h-9 rounded-full object-cover border border-cyan-400/60"
+                />
+              ) : (
+                <div className="w-9 h-9 rounded-full bg-blue-900/80 border border-blue-700 flex items-center justify-center text-xs font-bold text-cyan-200">
+                  {perfilAtual.nome.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-blue-600 border border-[#060d1f] flex items-center justify-center">
+                <Camera className="w-2.5 h-2.5 text-white" />
+              </span>
+            </button>
+
+            <div className="leading-tight">
+              <div className="text-xs font-bold text-white">{perfilAtual.nome}</div>
+              <div className="text-[11px] text-blue-300/75">{perfilAtual.email}</div>
+            </div>
+
+            {isLoginSenha && (
+              <button
+                type="button"
+                onClick={() => setModalSenha(true)}
+                title="Alterar minha senha"
+                className="ml-1 flex items-center gap-1 bg-blue-900/50 hover:bg-blue-800 border border-blue-700/60 text-cyan-200 text-[11px] px-2 py-1 rounded-lg transition"
+              >
+                <Lock className="w-3 h-3" /> Senha
+              </button>
+            )}
           </div>
         </div>
 
         {/* Seletor de Mês e Ano */}
-        <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-xl px-2 py-1">
+        <div className="flex items-center gap-1.5 bg-[#060d1f] border border-blue-900/70 rounded-xl px-2 py-1">
           <button
             onClick={() => setMesAtual((m) => (m.mes === 0 ? { ano: m.ano - 1, mes: 11 } : { ...m, mes: m.mes - 1 }))}
-            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300"
+            className="p-1.5 rounded-lg hover:bg-blue-950 text-blue-200"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="text-xs font-semibold capitalize px-3 min-w-[125px] text-center">
+          <span className="text-xs font-semibold capitalize px-3 min-w-[125px] text-center text-white">
             {nomeMes} {mesAtual.ano}
           </span>
           <button
             onClick={() => setMesAtual((m) => (m.mes === 11 ? { ano: m.ano + 1, mes: 0 } : { ...m, mes: m.mes + 1 }))}
-            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300"
+            className="p-1.5 rounded-lg hover:bg-blue-950 text-blue-200"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Botões de Ação */}
+        {/* Botões de Ação (Gestão vs Analista) */}
         <div className="flex flex-wrap items-center gap-2">
           {isAdmin && equipe.length === 0 && !loading && (
             <button
@@ -219,14 +297,14 @@ export default function App() {
             <>
               <button
                 onClick={() => setModalEdicao({ modo: 'lote', data: dataInspecao })}
-                className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
+                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
               >
                 <CalendarPlus className="w-3.5 h-3.5" /> Lançar Férias/Ausência
               </button>
 
               <button
                 onClick={() => setModalEquipe(true)}
-                className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
+                className="flex items-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
               >
                 <Users className="w-3.5 h-3.5" /> Gerenciar Equipe
               </button>
@@ -237,8 +315,7 @@ export default function App() {
                     limparExcecoesMes(mesAtual.ano, mesAtual.mes);
                   }
                 }}
-                title="Limpar exceções manuais do mês"
-                className="flex items-center gap-1.5 bg-slate-800 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-800 text-slate-300 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700 transition"
+                className="flex items-center gap-1.5 bg-[#0f2046] hover:bg-rose-950/70 hover:text-rose-300 hover:border-rose-700 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70 transition"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Limpar Mês
               </button>
@@ -248,33 +325,33 @@ export default function App() {
           <button
             onClick={handleAtualizarTela}
             title="Atualizar visão para hoje"
-            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
+            className="flex items-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-indigo-400 ${atualizando ? 'animate-spin' : ''}`} /> Atualizar
+            <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${atualizando ? 'animate-spin' : ''}`} /> Atualizar
           </button>
 
           <button
             onClick={exportarCSV}
-            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
+            className="flex items-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
           >
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
 
-          <button
-            onClick={exportarJSON}
-            title="Baixar Backup JSON"
-            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-xl border border-slate-700"
-          >
-            <Database className="w-3.5 h-3.5" /> Backup
-          </button>
-
           {isAdmin && (
             <>
+              <button
+                onClick={exportarJSON}
+                title="Baixar Backup JSON"
+                className="flex items-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
+              >
+                <Database className="w-3.5 h-3.5" /> Backup
+              </button>
+
               <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportarJSON} className="hidden" />
               <button
                 onClick={() => fileInputRef.current?.click()}
                 title="Restaurar Backup JSON"
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700"
+                className="p-2 bg-[#0f2046] hover:bg-blue-900/70 text-blue-200 rounded-xl border border-blue-800/70"
               >
                 <Upload className="w-3.5 h-3.5" />
               </button>
@@ -284,7 +361,7 @@ export default function App() {
           <button
             onClick={() => signOut(auth)}
             title="Sair"
-            className="p-2 bg-slate-950 hover:bg-slate-800 text-slate-400 rounded-xl border border-slate-800"
+            className="p-2 bg-[#060d1f] hover:bg-rose-950/60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70"
           >
             <LogOut className="w-3.5 h-3.5" />
           </button>
@@ -292,7 +369,7 @@ export default function App() {
       </header>
 
       {erroFirebase && (
-        <div className="mb-4 p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs">
+        <div className="mb-4 p-3 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs">
           {erroFirebase}
         </div>
       )}
@@ -302,12 +379,12 @@ export default function App() {
 
       {/* 4 Cards de KPIs */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 mb-5">
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+        <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Dias c/ Alerta (24×7)</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Dias c/ Alerta (24×7)</p>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-bold text-white">{kpis.diasAlertaTotal}</span>
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-blue-200/75">
                 <strong className="text-rose-400">{kpis.diasCritico} crítico</strong> • {kpis.diasAtencao} atenção
               </span>
             </div>
@@ -317,42 +394,42 @@ export default function App() {
           </div>
         </div>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4">
+        <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Presencial vs. Home</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Presencial vs. Home</p>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-2xl font-bold text-white">{kpis.percHome}%</span>
-                <span className="text-xs text-purple-400 font-medium">Home Office</span>
+                <span className="text-xs text-indigo-300 font-medium">Home Office</span>
               </div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center">
-              <Laptop className="w-5 h-5 text-purple-400" />
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center">
+              <Laptop className="w-5 h-5 text-indigo-300" />
             </div>
           </div>
           <div className="w-full h-1.5 bg-emerald-500/40 rounded-full mt-2.5 overflow-hidden flex justify-end">
-            <div className="bg-purple-400 h-full" style={{ width: `${kpis.percHome}%` }} />
+            <div className="bg-indigo-400 h-full" style={{ width: `${kpis.percHome}%` }} />
           </div>
         </div>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+        <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Férias & Compensações</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Férias & Compensações</p>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-bold text-white">{kpis.totalAusenciasEsp}</span>
-              <span className="text-xs text-slate-400">
-                {kpis.totalFerias} férias • {kpis.totalCompensando} comp.
+              <span className="text-xs text-blue-200/75">
+                <strong className="text-fuchsia-300">{kpis.totalFerias} férias</strong> • {kpis.totalCompensando} comp.
               </span>
             </div>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-pink-500/10 border border-pink-500/30 flex items-center justify-center">
-            <Palmtree className="w-5 h-5 text-pink-400" />
+          <div className="w-10 h-10 rounded-xl bg-fuchsia-500/15 border border-fuchsia-400/40 flex items-center justify-center">
+            <Palmtree className="w-5 h-5 text-fuchsia-300" />
           </div>
         </div>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+        <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Média Ativos / Turno</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Média Ativos / Turno</p>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-bold text-white">{kpis.mediaAtivos}</span>
               <span className="text-xs text-emerald-400 font-medium">analistas/dia</span>
@@ -364,8 +441,8 @@ export default function App() {
         </div>
       </section>
 
-      {/* Barra de Filtros, Busca e Legenda */}
-      <section className="bg-slate-900/70 border border-slate-800 rounded-2xl p-3.5 mb-4 space-y-3">
+      {/* Barra de Filtros, Combobox de Analista e Legenda */}
+      <section className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-3.5 mb-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">
             {[
@@ -377,11 +454,14 @@ export default function App() {
             ].map((t) => (
               <button
                 key={t.id}
-                onClick={() => setFiltroTurno(t.id)}
+                onClick={() => {
+                  setFiltroTurno(t.id);
+                  setAnalistaSelecionadoId('');
+                }}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium transition ${
                   filtroTurno === t.id
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-[#0f2046] text-blue-200 hover:bg-blue-900/70'
                 }`}
               >
                 {t.label}
@@ -390,41 +470,129 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Buscar analista..."
-                value={buscaAnalista}
-                onChange={(e) => setBuscaAnalista(e.target.value)}
-                className="bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-500"
-              />
+            {/* Menu Suspenso Digitável (Combobox) para Analista */}
+            <div ref={dropdownRef} className="relative min-w-[230px]">
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-blue-300/70 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Selecionar ou digitar analista..."
+                  value={buscaAnalista}
+                  onFocus={() => setDropdownAberto(true)}
+                  onChange={(e) => {
+                    setBuscaAnalista(e.target.value);
+                    setAnalistaSelecionadoId('');
+                    setDropdownAberto(true);
+                  }}
+                  className="w-full bg-[#060d1f] border border-blue-800/80 rounded-xl pl-8 pr-14 py-1.5 text-xs text-white placeholder:text-blue-300/50 focus:outline-none focus:border-cyan-400"
+                />
+                {(buscaAnalista || analistaSelecionadoId) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuscaAnalista('');
+                      setAnalistaSelecionadoId('');
+                    }}
+                    title="Limpar filtro de analista"
+                    className="absolute right-7 text-blue-300/70 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDropdownAberto((o) => !o)}
+                  className="absolute right-2.5 text-blue-300/70 hover:text-white"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {dropdownAberto && (
+                <div className="absolute z-40 mt-1.5 w-full max-h-60 overflow-y-auto bg-[#0b1736] border border-blue-700/80 rounded-xl shadow-2xl py-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAnalistaSelecionadoId('');
+                      setBuscaAnalista('');
+                      setDropdownAberto(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 hover:bg-blue-900/60 flex items-center justify-between ${
+                      !analistaSelecionadoId && !buscaAnalista ? 'text-cyan-300 font-semibold' : 'text-blue-100'
+                    }`}
+                  >
+                    <span>Todos os analistas</span>
+                    <span className="text-[10px] text-blue-300/60">{equipe.length}</span>
+                  </button>
+
+                  {opcoesDropdownAnalistas.length === 0 ? (
+                    <div className="px-3 py-2 text-blue-300/60 italic">Nenhum analista encontrado</div>
+                  ) : (
+                    opcoesDropdownAnalistas.map((a) => (
+                      <button
+                        type="button"
+                        key={a.id}
+                        onClick={() => {
+                          setAnalistaSelecionadoId(a.id);
+                          setBuscaAnalista(a.nome);
+                          setDropdownAberto(false);
+                        }}
+                        className={`w-full text-left px-3 py-2 hover:bg-blue-900/60 flex items-center justify-between ${
+                          analistaSelecionadoId === a.id ? 'bg-blue-600/30 text-white font-semibold' : 'text-blue-100'
+                        }`}
+                      >
+                        <span className="truncate">{a.nome}</span>
+                        <span className="text-[10px] uppercase text-blue-300/70 ml-2">{a.turno}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={apenasAlertas}
-                onChange={(e) => setApenasAlertas(e.target.checked)}
-                className="rounded border-slate-700 bg-slate-950 text-indigo-600"
-              />
-              Apenas dias c/ alerta
-            </label>
+            {/* Filtro Apenas dias c/ alerta (Corrigido) */}
+            <div className="flex items-center gap-2 bg-[#060d1f] border border-blue-800/80 rounded-xl px-3 py-1.5">
+              <label className="flex items-center gap-2 text-xs text-blue-100 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={apenasAlertas}
+                  onChange={(e) => setApenasAlertas(e.target.checked)}
+                  className="rounded border-blue-700 bg-[#0b1736] text-blue-600"
+                />
+                <span>Apenas dias c/ alerta</span>
+              </label>
+
+              {apenasAlertas && (
+                <>
+                  <select
+                    value={nivelAlertaFiltro}
+                    onChange={(e) => setNivelAlertaFiltro(e.target.value)}
+                    className="bg-[#0b1736] border border-blue-800 rounded-lg px-2 py-0.5 text-[11px] text-cyan-200"
+                  >
+                    <option value="todos_alertas">Atenção + Crítico</option>
+                    <option value="critico">Somente Crítico (0-1)</option>
+                  </select>
+                  <span className="text-[11px] font-mono bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">
+                    {diasFiltrados.length}/{diasDoMes.length}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Legenda de Status e Cobertura */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-900/60 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
             {Object.entries(STATUS_CONFIG).map(([nome, cfg]) => (
-              <span key={nome} className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border ${cfg.badge}`}>
+              <span key={nome} className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border ${cfg.badge}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
                 {nome}
               </span>
             ))}
           </div>
 
-          <div className="flex items-center gap-3 text-slate-400">
+          <div className="flex items-center gap-3 text-blue-200/75">
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-400" /> 3-4 ativos</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> 2 ativos</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-400" /> 0-1 ativo</span>
@@ -433,34 +601,32 @@ export default function App() {
       </section>
 
       {/* Grade Mensal Agrupada por Turno */}
-      <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/50">
+      <div className="overflow-x-auto rounded-2xl border border-blue-900/60 bg-[#0b1736]/80 shadow-xl">
         <table className="w-full text-xs border-collapse">
           <thead>
-            {/* Linha 1: Cabeçalhos Agrupados de Turno */}
-            <tr className="border-b border-slate-800">
-              <th rowSpan={2} className="sticky left-0 z-20 bg-slate-950 px-3 py-3 text-left text-[11px] font-bold text-slate-400 min-w-[85px] border-r border-slate-800">
+            <tr className="border-b border-blue-900/60">
+              <th rowSpan={2} className="sticky left-0 z-20 bg-[#071128] px-3 py-3 text-left text-[11px] font-bold text-blue-300/80 min-w-[85px] border-r border-blue-900/60">
                 DIA / SEM
               </th>
-              <th rowSpan={2} className="bg-slate-950 px-2.5 py-3 text-center text-[11px] font-bold text-slate-400 min-w-[72px] border-r border-slate-800">
+              <th rowSpan={2} className="bg-[#071128] px-2.5 py-3 text-center text-[11px] font-bold text-blue-300/80 min-w-[72px] border-r border-blue-900/60">
                 COBERT.
               </th>
               {gruposTurnos.map((g) => (
                 <th
                   key={g.id}
                   colSpan={g.membros.length}
-                  className={`px-3 py-2 text-center text-[11px] font-bold tracking-wider border-r border-slate-800 ${g.corHeader}`}
+                  className={`px-3 py-2 text-center text-[11px] font-bold tracking-wider border-r border-blue-900/60 ${g.corHeader}`}
                 >
                   {g.header}
                 </th>
               ))}
             </tr>
 
-            {/* Linha 2: Nomes dos Analistas */}
-            <tr className="bg-slate-950 border-b border-slate-800">
+            <tr className="bg-[#071128] border-b border-blue-900/60">
               {analistasVisiveis.map((a) => (
-                <th key={a.id} className="px-2 py-2.5 text-center border-r border-slate-800/80 min-w-[110px]">
-                  <div className="font-bold text-slate-100 truncate">{a.nome}</div>
-                  <div className="text-[10px] text-slate-400 font-normal">
+                <th key={a.id} className="px-2 py-2.5 text-center border-r border-blue-900/50 min-w-[115px]">
+                  <div className="font-bold text-white truncate">{a.nome}</div>
+                  <div className="text-[10px] text-blue-300/70 font-normal">
                     {a.escala} • {a.cargo || 'Analista NOC'}
                   </div>
                 </th>
@@ -468,80 +634,88 @@ export default function App() {
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-slate-800/60">
-            {diasFiltrados.map((d) => {
-              const selecionado = d.iso === dataInspecao;
-              const dotCobertura =
-                d.cobertura.nivel === 'verde'
-                  ? 'bg-emerald-400'
-                  : d.cobertura.nivel === 'amarelo'
-                  ? 'bg-amber-400'
-                  : 'bg-rose-400';
+          <tbody className="divide-y divide-blue-900/40">
+            {diasFiltrados.length === 0 ? (
+              <tr>
+                <td colSpan={analistasVisiveis.length + 2} className="py-8 text-center text-blue-200/70">
+                  Nenhum dia encontrado com o filtro de alerta selecionado neste turno.
+                </td>
+              </tr>
+            ) : (
+              diasFiltrados.map((d) => {
+                const selecionado = d.iso === dataInspecao;
+                const dotCobertura =
+                  d.cobertura.nivel === 'verde'
+                    ? 'bg-emerald-400'
+                    : d.cobertura.nivel === 'amarelo'
+                    ? 'bg-amber-400'
+                    : 'bg-rose-400';
 
-              return (
-                <tr
-                  key={d.iso}
-                  className={`${selecionado ? 'bg-indigo-950/35' : d.fimDeSemana ? 'bg-slate-900/60' : 'hover:bg-slate-900/40'}`}
-                >
-                  <td
-                    onClick={() => setDataInspecao(d.iso)}
-                    className={`sticky left-0 z-10 px-3 py-2 font-medium cursor-pointer border-r border-slate-800 ${
-                      selecionado ? 'bg-indigo-900/90 text-white' : 'bg-slate-950 text-slate-300'
-                    }`}
+                return (
+                  <tr
+                    key={d.iso}
+                    className={`${selecionado ? 'bg-blue-900/40' : d.fimDeSemana ? 'bg-[#08132e]' : 'hover:bg-[#0d1d42]/70'}`}
                   >
-                    <span className="font-bold">{String(d.dia).padStart(2, '0')}</span>{' '}
-                    <span className={d.fimDeSemana ? 'text-amber-400' : 'text-slate-500'}>{d.semana}</span>
-                  </td>
+                    <td
+                      onClick={() => setDataInspecao(d.iso)}
+                      className={`sticky left-0 z-10 px-3 py-2 font-medium cursor-pointer border-r border-blue-900/60 ${
+                        selecionado ? 'bg-blue-700 text-white' : 'bg-[#071128] text-blue-100'
+                      }`}
+                    >
+                      <span className="font-bold">{String(d.dia).padStart(2, '0')}</span>{' '}
+                      <span className={d.fimDeSemana ? 'text-amber-400' : 'text-blue-300/60'}>{d.semana}</span>
+                    </td>
 
-                  <td
-                    onClick={() => setDataInspecao(d.iso)}
-                    className="px-2 py-2 text-center border-r border-slate-800 cursor-pointer font-mono text-[11px]"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-slate-300">
-                      <span className={`w-2 h-2 rounded-full ${dotCobertura}`} />
-                      {d.cobertura.menorAtivos}/{d.cobertura.totalTurnoMenor}
-                    </span>
-                  </td>
+                    <td
+                      onClick={() => setDataInspecao(d.iso)}
+                      className="px-2 py-2 text-center border-r border-blue-900/60 cursor-pointer font-mono text-[11px]"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-blue-100">
+                        <span className={`w-2 h-2 rounded-full ${dotCobertura}`} />
+                        {d.cobertura.menorAtivos}/{d.cobertura.totalTurnoMenor}
+                      </span>
+                    </td>
 
-                  {analistasVisiveis.map((a) => {
-                    const info = calcularStatusDia(a, d.iso, excecoesMap);
-                    const cfg = STATUS_CONFIG[info.status] || STATUS_CONFIG.Trabalhando;
-                    return (
-                      <td
-                        key={a.id}
-                        onClick={() =>
-                          isAdmin &&
-                          setModalEdicao({
-                            modo: 'unico',
-                            analista: a,
-                            data: d.iso,
-                            statusAtual: info.status,
-                            obsAtual: info.obs,
-                            manual: info.manual,
-                          })
-                        }
-                        title={info.obs || info.status}
-                        className={`px-1.5 py-1.5 text-center border-r border-slate-800/50 ${
-                          isAdmin ? 'cursor-pointer hover:brightness-125' : ''
-                        }`}
-                      >
-                        <span className={`inline-block w-full py-1 px-1.5 rounded-lg border text-[11px] font-medium relative ${cfg.badge}`}>
-                          {info.status}
-                          {info.manual && (
-                            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-white" />
-                          )}
-                        </span>
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
+                    {analistasVisiveis.map((a) => {
+                      const info = calcularStatusDia(a, d.iso, excecoesMap);
+                      const cfg = STATUS_CONFIG[info.status] || STATUS_CONFIG.Trabalhando;
+                      return (
+                        <td
+                          key={a.id}
+                          onClick={() =>
+                            isAdmin &&
+                            setModalEdicao({
+                              modo: 'unico',
+                              analista: a,
+                              data: d.iso,
+                              statusAtual: info.status,
+                              obsAtual: info.obs,
+                              manual: info.manual,
+                            })
+                          }
+                          title={info.obs || info.status}
+                          className={`px-1.5 py-1.5 text-center border-r border-blue-900/40 ${
+                            isAdmin ? 'cursor-pointer hover:brightness-125' : ''
+                          }`}
+                        >
+                          <span className={`inline-block w-full py-1 px-1.5 rounded-lg border text-[11px] font-medium relative ${cfg.badge}`}>
+                            {info.status}
+                            {info.manual && (
+                              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-white" />
+                            )}
+                          </span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>
 
-      {modalEdicao && (
+      {isAdmin && modalEdicao && (
         <EditModal
           alvo={modalEdicao}
           equipe={equipe}
@@ -549,16 +723,36 @@ export default function App() {
           onSaveSingle={salvarExcecao}
           onRestore={removerExcecao}
           onSaveRange={lancarPeriodo}
+          onStartSequence4x2={aplicarSequencia4x2APartirDe}
         />
       )}
 
-      {modalEquipe && (
+      {isAdmin && modalEquipe && (
         <TeamModal
           equipe={equipe}
+          usuariosAutorizados={usuariosAutorizados}
           onClose={() => setModalEquipe(false)}
           onSaveMember={salvarMembroEquipe}
+          onReorderMembers={reordenarAnalistas}
           onDeleteMember={removerMembroEquipe}
+          onToggleBlock={alternarBloqueioAcesso}
+          onRegenerateToken={regenerarTokenAcesso}
           onLoadDefault={popularEquipeInicial}
+        />
+      )}
+
+      {modalSenha && (
+        <ChangePasswordModal
+          onClose={() => setModalSenha(false)}
+          onChangePassword={alterarSenhaPropria}
+        />
+      )}
+
+      {modalFoto && (
+        <UpdatePhotoModal
+          perfil={perfilAtual}
+          onClose={() => setModalFoto(false)}
+          onSavePhoto={atualizarFotoPropria}
         />
       )}
     </div>

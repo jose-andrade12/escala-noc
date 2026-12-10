@@ -1,4 +1,3 @@
-// src/services/firebase.js
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
@@ -17,7 +16,6 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const db = getFirestore(app);
 
-// E-mails autorizados a editar a escala (os demais usuários logados terão acesso somente leitura)
 export const ADMIN_EMAILS = [
   "rss.andrade@gmail.com"
 ];

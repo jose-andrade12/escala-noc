@@ -31,20 +31,20 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
   };
 
   return (
-    <section className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 mb-5">
+    <section className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 mb-5">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-2.5">
           <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-200">Visão Agora</span>
-          <span className="text-xs font-semibold text-indigo-400 flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5"/> {dataFormatada}
+          <span className="text-xs font-bold uppercase tracking-wider text-white">Visão Agora</span>
+          <span className="text-xs font-semibold text-cyan-300 flex items-center gap-1">
+            <Calendar className="w-3.5 h-3.5" /> {dataFormatada}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 px-3 py-1 rounded-full text-xs">
-          <Clock className="w-3.5 h-3.5 text-slate-400"/>
-          <span className="font-mono text-slate-200">{horaFormatada}</span>
-          <span className="bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 px-2 py-0.5 rounded-full font-medium">
+        <div className="flex items-center gap-2 bg-[#060d1f] border border-blue-900/70 px-3 py-1 rounded-full text-xs">
+          <Clock className="w-3.5 h-3.5 text-blue-300" />
+          <span className="font-mono text-white">{horaFormatada}</span>
+          <span className="bg-blue-600/30 text-cyan-200 border border-blue-500/40 px-2 py-0.5 rounded-full font-medium">
             {turnoVigente}
           </span>
         </div>
@@ -59,14 +59,14 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
           return (
             <div
               key={turno.id}
-              className={`rounded-xl border p-3.5 bg-slate-950/80 transition ${
-                isVigente ? 'border-indigo-500/60 shadow-md shadow-indigo-950/30' : 'border-slate-800'
+              className={`rounded-xl border p-3.5 bg-[#071128] transition ${
+                isVigente ? 'border-cyan-400/60 shadow-md shadow-blue-950/60' : 'border-blue-900/50'
               }`}
             >
               <div className="flex items-start justify-between gap-2 mb-3">
                 <div>
                   <h3 className="font-bold text-sm text-white">{turno.label}</h3>
-                  <p className="text-[11px] text-slate-400">{turno.horario}</p>
+                  <p className="text-[11px] text-blue-200/65">{turno.horario}</p>
                 </div>
 
                 <span className={`text-[11px] px-2.5 py-0.5 rounded-full border font-medium ${pillNivel[cov.nivel]}`}>
@@ -83,9 +83,9 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
                     return (
                       <div
                         key={a.id}
-                        className="flex items-center justify-between bg-slate-900/90 border border-slate-800/80 rounded-lg px-2.5 py-1.5 text-xs"
+                        className="flex items-center justify-between bg-[#0d1d42] border border-blue-900/50 rounded-lg px-2.5 py-1.5 text-xs"
                       >
-                        <span className="text-slate-100 font-medium truncate">{a.nome}</span>
+                        <span className="text-white font-medium truncate">{a.nome}</span>
                         <span className={`text-[10px] px-2 py-0.5 rounded border font-medium ${cfg.badge}`}>
                           {a.status}
                         </span>
@@ -95,23 +95,28 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
                 )}
               </div>
 
-              <div className="mt-3 pt-2.5 border-t border-slate-800/80">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+              <div className="mt-3 pt-2.5 border-t border-blue-900/50">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-300/60 mb-1.5">
                   Ausentes / Folga
                 </p>
                 {cov.ausentesLista.length === 0 ? (
-                  <span className="text-[11px] text-slate-500">Equipe completa</span>
+                  <span className="text-[11px] text-blue-300/50">Equipe completa</span>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {cov.ausentesLista.map((a) => {
+                      const isFerias = a.status === 'Férias';
                       const cfg = STATUS_CONFIG[a.status] || STATUS_CONFIG.Folga;
                       return (
                         <span
                           key={a.id}
-                          className="inline-flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-md px-2 py-0.5 text-[11px] text-slate-300"
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${
+                            isFerias
+                              ? 'bg-fuchsia-600 text-white border border-fuchsia-300 font-bold shadow-xs shadow-fuchsia-500/40'
+                              : 'bg-[#0d1d42] border border-blue-900/60 text-blue-100'
+                          }`}
                         >
-                          <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-                          {a.nome.split(' ')[0]} <span className="text-slate-400">({a.status})</span>
+                          {!isFerias && <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />}
+                          {a.nome.split(' ')[0]} <span className={isFerias ? 'text-fuchsia-100' : 'text-blue-300/75'}>({a.status})</span>
                         </span>
                       );
                     })}
