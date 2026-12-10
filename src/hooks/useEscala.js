@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   collection,
   doc,
@@ -35,10 +35,10 @@ export function useEscala(user) {
   const [loading, setLoading] = useState(true);
   const [erroAcesso, setErroAcesso] = useState('');
   const [erroFirebase, setErroFirebase] = useState('');
+  const ativandoTokenRef = useRef(false);
 
   const isAdmin = Boolean(user && ADMIN_EMAILS.includes(user.email?.toLowerCase()));
 
-  // Monitora o próprio documento de permissão do usuário em tempo real
   useEffect(() => {
     if (!user) {
       setPerfilAtual(null);
@@ -73,12 +73,12 @@ export function useEscala(user) {
       };
     }
 
-    // Para analistas: valida continuamente se o cadastro existe, está ativo e não foi bloqueado
     const refUser = doc(db, 'usuarios_autorizados', emailNorm);
     const unsubUser = onSnapshot(
       refUser,
       async (snap) => {
         if (!snap.exists()) {
+          if (ativandoTokenRef.current) return;
           setErroAcesso('Seu e-mail não está autorizado pelo gestor da escala.');
           await signOut(auth);
           return;
@@ -90,6 +90,7 @@ export function useEscala(user) {
           return;
         }
         if (!dados.tokenUsado) {
+          if (ativandoTokenRef.current) return;
           setErroAcesso('Conta pendente de ativação via Token de Acesso.');
           await signOut(auth);
           return;
@@ -103,6 +104,7 @@ export function useEscala(user) {
         });
       },
       async () => {
+        if (ativandoTokenRef.current) return;
         setErroAcesso('Sem permissão de acesso. Solicite liberação ao gestor.');
         await signOut(auth);
       }
@@ -111,7 +113,6 @@ export function useEscala(user) {
     return () => unsubUser();
   }, [user, isAdmin]);
 
-  // Carrega equipe e exceções somente após perfil validado
   useEffect(() => {
     if (!user || !perfilAtual) return;
 
@@ -164,7 +165,6 @@ export function useEscala(user) {
     }
   };
 
-  // Ativação de conta do colaborador com E-mail + Token + Nova Senha
   const ativarContaComToken = async (emailRaw, tokenRaw, novaSenha) => {
     const email = emailRaw.trim().toLowerCase();
     const token = tokenRaw.trim().toUpperCase();
@@ -173,24 +173,25 @@ export function useEscala(user) {
       throw new Error('Use o login corporativo Google para a conta de gestão.');
     }
 
+    ativandoTokenRef.current = true;
     let cred;
     try {
-      cred = await createUserWithEmailAndPassword(auth, email, novaSenha);
-    } catch (err) {
-      if (err.code === 'auth/email-already-in-use') {
-        try {
-          cred = await signInWithEmailAndPassword(auth, email, novaSenha);
-        } catch {
-          throw new Error(
-            'Este e-mail já possui uma senha anterior cadastrada no sistema. Use "Esqueci minha senha" na aba Entrar ou peça ao gestor para redefinir seu acesso.'
-          );
+      try {
+        cred = await createUserWithEmailAndPassword(auth, email, novaSenha);
+      } catch (err) {
+        if (err.code === 'auth/email-already-in-use') {
+          try {
+            cred = await signInWithEmailAndPassword(auth, email, novaSenha);
+          } catch {
+            throw new Error(
+              'Este e-mail já possui uma senha cadastrada. Clique na aba "Entrar" ou peça ao gestor para liberar seu acesso.'
+            );
+          }
+        } else {
+          throw err;
         }
-      } else {
-        throw err;
       }
-    }
 
-    try {
       const ref = doc(db, 'usuarios_autorizados', email);
       const snap = await getDoc(ref);
 
@@ -205,8 +206,7 @@ export function useEscala(user) {
         throw new Error('Este acesso está bloqueado pelo gestor.');
       }
       if (dados.tokenUsado) {
-        await signOut(auth);
-        throw new Error('Este token já foi utilizado. Entre na aba "Entrar" com seu e-mail e senha.');
+        return;
       }
       if (dados.token !== token) {
         await signOut(auth);
@@ -225,8 +225,19 @@ export function useEscala(user) {
     } catch (err) {
       if (auth.currentUser) await signOut(auth);
       throw err;
+    } finally {
+      ativandoTokenRef.current = false;
     }
   };
+
+  const aprovarAcessoManual = (email) =>
+    executarComTratamento(() =>
+      updateDoc(doc(db, 'usuarios_autorizados', email.toLowerCase()), {
+        tokenUsado: true,
+        bloqueado: false,
+        ativadoEm: serverTimestamp(),
+      })
+    );
 
   const alterarSenhaPropria = async (senhaAtual, novaSenha) => {
     if (!auth.currentUser || !auth.currentUser.email) {
@@ -267,7 +278,6 @@ export function useEscala(user) {
   const removerExcecao = (analistaId, data) =>
     executarComTratamento(() => deleteDoc(doc(db, 'excecoes', `${analistaId}_${data}`)));
 
-  // Molda a sequência 4x2 a partir de uma data específica e projeta para os meses seguintes
   const aplicarSequencia4x2APartirDe = (analistaId, dataInicioISO, limparOverridesFuturos = true) =>
     executarComTratamento(async () => {
       const batch = writeBatch(db);
@@ -345,7 +355,6 @@ export function useEscala(user) {
         ativo: true,
       });
 
-      // Se informou e-mail, cria ou atualiza também o controle de acesso com Token
       if (emailNorm && !ADMIN_EMAILS.includes(emailNorm)) {
         const existente = usuariosAutorizados.find((u) => u.email === emailNorm);
         batch.set(
@@ -442,6 +451,7 @@ export function useEscala(user) {
     erroAcesso,
     erroFirebase,
     ativarContaComToken,
+    aprovarAcessoManual,
     alterarSenhaPropria,
     atualizarFotoPropria,
     salvarExcecao,

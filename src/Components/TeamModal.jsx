@@ -20,6 +20,7 @@ export default function TeamModal({
   onDeleteMember,
   onToggleBlock,
   onRegenerateToken,
+  onApproveAccess,
   onLoadDefault,
 }) {
   const [editandoId, setEditandoId] = useState(null);
@@ -367,6 +368,16 @@ export default function TeamModal({
                                 <span className={`text-[10px] px-1.5 rounded ${acesso.tokenUsado ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
                                   {acesso.tokenUsado ? 'Ativo' : 'Pendente'}
                                 </span>
+                                {!acesso.tokenUsado && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onApproveAccess(m.email)}
+                                    title="Liberar acesso imediatamente"
+                                    className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold px-2 py-0.5 rounded transition"
+                                  >
+                                    Liberar
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => copiarConvite(m, acesso)}

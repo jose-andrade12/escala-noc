@@ -37,7 +37,7 @@ export default function App() {
 
   // Filtro de dias com alerta
   const [apenasAlertas, setApenasAlertas] = useState(false);
-  const [nivelAlertaFiltro, setNivelAlertaFiltro] = useState('todos_alertas'); // 'todos_alertas' | 'critico'
+  const [nivelAlertaFiltro, setNivelAlertaFiltro] = useState('todos_alertas');
 
   const [modalEdicao, setModalEdicao] = useState(null);
   const [modalEquipe, setModalEquipe] = useState(false);
@@ -66,7 +66,7 @@ export default function App() {
   const {
     isAdmin, perfilAtual, equipe, excecoesMap, usuariosAutorizados,
     loading, erroAcesso, erroFirebase,
-    ativarContaComToken, alterarSenhaPropria, atualizarFotoPropria,
+    ativarContaComToken, aprovarAcessoManual, alterarSenhaPropria, atualizarFotoPropria,
     salvarExcecao, removerExcecao, aplicarSequencia4x2APartirDe,
     lancarPeriodo, limparExcecoesMes, salvarMembroEquipe,
     reordenarAnalistas, alternarBloqueioAcesso, regenerarTokenAcesso,
@@ -99,7 +99,6 @@ export default function App() {
 
   const kpis = useMemo(() => calcularKPIsMes(diasDoMes, equipe, excecoesMap), [diasDoMes, equipe, excecoesMap]);
 
-  // Opções filtradas no menu suspenso de analistas
   const opcoesDropdownAnalistas = useMemo(() => {
     const termo = buscaAnalista.trim().toLowerCase();
     return equipe.filter((a) => {
@@ -550,7 +549,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Filtro Apenas dias c/ alerta (Corrigido) */}
+            {/* Filtro Apenas dias c/ alerta */}
             <div className="flex items-center gap-2 bg-[#060d1f] border border-blue-800/80 rounded-xl px-3 py-1.5">
               <label className="flex items-center gap-2 text-xs text-blue-100 cursor-pointer select-none">
                 <input
@@ -737,6 +736,7 @@ export default function App() {
           onDeleteMember={removerMembroEquipe}
           onToggleBlock={alternarBloqueioAcesso}
           onRegenerateToken={regenerarTokenAcesso}
+          onApproveAccess={aprovarAcessoManual}
           onLoadDefault={popularEquipeInicial}
         />
       )}
