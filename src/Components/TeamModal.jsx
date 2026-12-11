@@ -11,6 +11,15 @@ import {
   redimensionarImagemBase64,
 } from '../utils/scheduleEngine';
 
+const CARGOS_SUGERIDOS = [
+  'Analista NOC',
+  'Analista de Monitoramento',
+  'Especialista em Observabilidade',
+  'Monitoramento',
+  'Observabilidade',
+  'Coordenador / Gestor',
+];
+
 export default function TeamModal({
   equipe,
   usuariosAutorizados,
@@ -25,9 +34,9 @@ export default function TeamModal({
 }) {
   const [editandoId, setEditandoId] = useState(null);
   const [nome, setNome] = useState('');
+  const [cargo, setCargo] = useState('Analista NOC');
   const [email, setEmail] = useState('');
   const [fotoUrl, setFotoUrl] = useState('');
-  const [cargo, setCargo] = useState('Analista NOC');
   const [turno, setTurno] = useState('manha');
   const [escala, setEscala] = useState('4x2');
   const [ordem, setOrdem] = useState(1);
@@ -42,9 +51,9 @@ export default function TeamModal({
   const preencherEdicao = (m) => {
     setEditandoId(m.id);
     setNome(m.nome);
+    setCargo(m.cargo || 'Analista NOC');
     setEmail(m.email || '');
     setFotoUrl(m.fotoUrl || '');
-    setCargo(m.cargo || 'Analista NOC');
     setTurno(m.turno);
     setEscala(m.escala);
     setOrdem(m.ordem || 1);
@@ -55,9 +64,9 @@ export default function TeamModal({
   const limparFormulario = () => {
     setEditandoId(null);
     setNome('');
+    setCargo('Analista NOC');
     setEmail('');
     setFotoUrl('');
-    setCargo('Analista NOC');
     setTurno('manha');
     setEscala('4x2');
     setOrdem(equipe.filter((x) => x.turno === turno).length + 1);
@@ -83,9 +92,9 @@ export default function TeamModal({
       await onSaveMember({
         id: editandoId,
         nome: nome.trim(),
+        cargo: cargo.trim() || 'Analista NOC',
         email: email.trim().toLowerCase(),
         fotoUrl: fotoUrl.trim(),
-        cargo,
         turno,
         escala,
         ordem: Number(ordem) || 1,
@@ -120,7 +129,7 @@ export default function TeamModal({
           <div>
             <h3 className="text-lg font-bold text-white">Gerenciar Equipe, Ordem Cronológica & Acessos</h3>
             <p className="text-xs text-blue-200/70">
-              Cadastre colaboradores com e-mail e foto, defina a ordem das colunas e molde a sequência 4×2.
+              Cadastre colaboradores com cargo, e-mail e foto, defina a ordem das colunas e molde a sequência 4×2.
             </p>
           </div>
           <button onClick={onClose} className="text-blue-300/70 hover:text-white p-1">
@@ -131,7 +140,7 @@ export default function TeamModal({
         {/* Formulário de Cadastro / Edição */}
         <form onSubmit={handleSubmit} className="p-5 bg-[#060d1f] border-b border-blue-900/60 space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            <div className="md:col-span-4">
+            <div className="md:col-span-3">
               <label className="block text-[11px] text-blue-200/80 mb-1">Nome do Colaborador</label>
               <input
                 type="text"
@@ -143,7 +152,25 @@ export default function TeamModal({
               />
             </div>
 
-            <div className="md:col-span-4">
+            <div className="md:col-span-3">
+              <label className="block text-[11px] text-blue-200/80 mb-1">Cargo / Função</label>
+              <input
+                type="text"
+                list="cargos-sugeridos"
+                required
+                placeholder="Ex: Analista NOC"
+                value={cargo}
+                onChange={(e) => setCargo(e.target.value)}
+                className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-3 py-2 text-xs text-white"
+              />
+              <datalist id="cargos-sugeridos">
+                {CARGOS_SUGERIDOS.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="md:col-span-3">
               <label className="block text-[11px] text-blue-200/80 mb-1">E-mail de Acesso (gera Token)</label>
               <input
                 type="email"
@@ -154,12 +181,12 @@ export default function TeamModal({
               />
             </div>
 
-            <div className="md:col-span-4">
+            <div className="md:col-span-3">
               <label className="block text-[11px] text-blue-200/80 mb-1">Foto (URL ou Upload)</label>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
-                  placeholder="https://... ou envie ao lado"
+                  placeholder="https://... ou envie"
                   value={fotoUrl}
                   onChange={(e) => setFotoUrl(e.target.value)}
                   className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-3 py-2 text-xs text-white"
@@ -344,9 +371,12 @@ export default function TeamModal({
                             )}
 
                             <div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[11px] font-mono text-cyan-400">#{idx + 1}</span>
                                 <span className="font-semibold text-sm text-white">{m.nome}</span>
+                                <span className="text-[10px] bg-blue-900/70 text-cyan-200 border border-blue-700/60 px-2 py-0.5 rounded-md font-medium">
+                                  {m.cargo || 'Analista NOC'}
+                                </span>
                                 {bloqueado && (
                                   <span className="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded-full font-bold">
                                     BLOQUEADO
