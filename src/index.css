@@ -1,1 +1,8 @@
 @import "tailwindcss";
+
+html,
+body {
+  background-color: #060d1f;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
