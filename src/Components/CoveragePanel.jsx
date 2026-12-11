@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, Calendar } from 'lucide-react';
-import { TURNOS, STATUS_CONFIG, avaliarCoberturaTurno, obterTurnoVigenteAgora } from '../utils/scheduleEngine';
+import {
+  TURNOS,
+  STATUS_CONFIG,
+  avaliarCoberturaTurno,
+  obterTurnoVigenteAgora,
+  formatDateShortBR,
+} from '../utils/scheduleEngine';
+import HelpTip from './HelpTip';
 
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -39,6 +46,10 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
           <span className="text-xs font-semibold text-cyan-300 flex items-center gap-1">
             <Calendar className="w-3.5 h-3.5" /> {dataFormatada}
           </span>
+          <HelpTip
+            title="Visão Agora (Cobertura por Turno)"
+            text="Mostra em tempo real quem está ativo e quem está ausente em cada turno na data selecionada (clique em qualquer dia na grade abaixo para simular). Normal = 3 a 4 ativos; Atenção = 2 ativos; Crítico = 0 ou 1 ativo. Colaboradores em Férias exibem saída, total de dias e data de retorno."
+          />
         </div>
 
         <div className="flex items-center gap-2 bg-[#060d1f] border border-blue-900/70 px-3 py-1 rounded-full text-xs">
@@ -102,21 +113,43 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
                 {cov.ausentesLista.length === 0 ? (
                   <span className="text-[11px] text-blue-300/50">Equipe completa</span>
                 ) : (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-col gap-1.5">
                     {cov.ausentesLista.map((a) => {
                       const isFerias = a.status === 'Férias';
                       const cfg = STATUS_CONFIG[a.status] || STATUS_CONFIG.Folga;
+                      const f = a.feriasInfo;
+
+                      if (isFerias) {
+                        return (
+                          <div
+                            key={a.id}
+                            className="bg-fuchsia-600/90 text-white border border-fuchsia-300 rounded-lg px-2.5 py-1.5 text-[11px] shadow-xs shadow-fuchsia-500/40"
+                          >
+                            <div className="flex items-center justify-between font-bold">
+                              <span>{a.nome.split(' ')[0]} (Férias)</span>
+                              {f && (
+                                <span className="bg-fuchsia-950/60 px-1.5 py-0.5 rounded text-[10px]">
+                                  {f.dias} {f.dias === 1 ? 'dia' : 'dias'}
+                                </span>
+                              )}
+                            </div>
+                            {f && (
+                              <div className="text-[10px] text-fuchsia-100 mt-0.5">
+                                Saída: <strong>{formatDateShortBR(f.inicioISO)}</strong> • Retorno:{' '}
+                                <strong>{formatDateShortBR(f.retornoISO)}</strong>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
                       return (
                         <span
                           key={a.id}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${
-                            isFerias
-                              ? 'bg-fuchsia-600 text-white border border-fuchsia-300 font-bold shadow-xs shadow-fuchsia-500/40'
-                              : 'bg-[#0d1d42] border border-blue-900/60 text-blue-100'
-                          }`}
+                          className="inline-flex items-center gap-1.5 bg-[#0d1d42] border border-blue-900/60 rounded-md px-2 py-1 text-[11px] text-blue-100"
                         >
-                          {!isFerias && <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />}
-                          {a.nome.split(' ')[0]} <span className={isFerias ? 'text-fuchsia-100' : 'text-blue-300/75'}>({a.status})</span>
+                          <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
+                          {a.nome.split(' ')[0]} <span className="text-blue-300/75">({a.status})</span>
                         </span>
                       );
                     })}

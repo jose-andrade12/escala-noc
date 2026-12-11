@@ -9,10 +9,13 @@ import { auth } from './services/firebase';
 import { useEscala } from './hooks/useEscala';
 import {
   TURNOS, STATUS_CONFIG, calcularStatusDia, formatDateISO,
-  avaliarDiaPorFiltro, calcularKPIsMes
+  avaliarDiaPorFiltro, calcularKPIsMes, obterFeriasNoDia, formatDateBR
 } from './utils/scheduleEngine';
 import LoginScreen from './components/LoginScreen';
 import CoveragePanel from './components/CoveragePanel';
+import VacationsPanel from './components/VacationsPanel';
+import AnalystCalendarView from './components/AnalystCalendarView';
+import HelpTip from './components/HelpTip';
 import EditModal from './components/EditModal';
 import TeamModal from './components/TeamModal';
 import { ChangePasswordModal, UpdatePhotoModal } from './components/ProfileModals';
@@ -73,6 +76,11 @@ export default function App() {
     removerMembroEquipe, popularEquipeInicial, restaurarBackupJSON
   } = useEscala(user);
 
+  const analistaSelecionadoObj = useMemo(
+    () => equipe.find((a) => a.id === analistaSelecionadoId) || null,
+    [equipe, analistaSelecionadoId]
+  );
+
   const diasDoMes = useMemo(() => {
     const total = new Date(mesAtual.ano, mesAtual.mes + 1, 0).getDate();
     return Array.from({ length: total }, (_, i) => {
@@ -126,6 +134,13 @@ export default function App() {
   }, [equipe, filtroTurno, analistaSelecionadoId, buscaAnalista]);
 
   const analistasVisiveis = useMemo(() => gruposTurnos.flatMap((g) => g.membros), [gruposTurnos]);
+
+  const selecionarAnalistaParaCalendario = (analista) => {
+    if (!analista) return;
+    setAnalistaSelecionadoId(analista.id);
+    setBuscaAnalista(analista.nome);
+    setDropdownAberto(false);
+  };
 
   const exportarCSV = () => {
     const cabecalho = ['Dia', 'Semana', 'Cobertura_Min', ...analistasVisiveis.map((a) => a.nome)];
@@ -220,7 +235,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Card de Perfil do Usuário Logado (Foto, Nome, E-mail) */}
+          {/* Card de Perfil do Usuário Logado */}
           <div className="flex items-center gap-2.5 bg-[#060d1f] border border-blue-800/70 rounded-xl px-3 py-1.5">
             <button
               type="button"
@@ -376,11 +391,25 @@ export default function App() {
       {/* Visão Agora */}
       <CoveragePanel dataSelecionada={dataInspecao} equipe={equipe} excecoesMap={excecoesMap} />
 
-      {/* 4 Cards de KPIs */}
+      {/* Painel de Férias (Em Férias Agora & Próximas Férias) */}
+      <VacationsPanel
+        equipe={equipe}
+        excecoesMap={excecoesMap}
+        dataReferencia={dataInspecao}
+        onSelectAnalista={selecionarAnalistaParaCalendario}
+      />
+
+      {/* 4 Cards de KPIs com botão de ajuda (?) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 mb-5">
         <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Dias c/ Alerta (24×7)</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Dias c/ Alerta (24×7)</p>
+              <HelpTip
+                title="Dias com Alerta (24×7)"
+                text="Total de dias no mês em que pelo menos um turno operacional (Manhã, Tarde ou Noite) fica com cobertura reduzida. Atenção = 2 analistas ativos; Crítico = 0 ou 1 analista ativo."
+              />
+            </div>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-bold text-white">{kpis.diasAlertaTotal}</span>
               <span className="text-xs text-blue-200/75">
@@ -396,7 +425,13 @@ export default function App() {
         <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Presencial vs. Home</p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Presencial vs. Home</p>
+                <HelpTip
+                  title="Presencial vs. Home Office"
+                  text="Percentual de jornadas ativas realizadas em Home Office em comparação às jornadas presenciais (Trabalhando/Presencial) ao longo de todo o mês selecionado."
+                />
+              </div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-2xl font-bold text-white">{kpis.percHome}%</span>
                 <span className="text-xs text-indigo-300 font-medium">Home Office</span>
@@ -413,7 +448,13 @@ export default function App() {
 
         <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Férias & Compensações</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Férias & Compensações</p>
+              <HelpTip
+                title="Férias & Compensações"
+                text="Soma de dias-colaborador marcados como Férias ou Compensando dentro do mês exibido. Para ver datas de saída e retorno, consulte o painel Programação & Controle de Férias acima."
+              />
+            </div>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-bold text-white">{kpis.totalAusenciasEsp}</span>
               <span className="text-xs text-blue-200/75">
@@ -428,7 +469,13 @@ export default function App() {
 
         <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Média Ativos / Turno</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Média Ativos / Turno</p>
+              <HelpTip
+                title="Média de Ativos por Turno"
+                text="Média diária de analistas trabalhando (Presencial + Home) por turno operacional (Manhã, Tarde e Noite) durante o mês selecionado."
+              />
+            </div>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-bold text-white">{kpis.mediaAtivos}</span>
               <span className="text-xs text-emerald-400 font-medium">analistas/dia</span>
@@ -443,7 +490,7 @@ export default function App() {
       {/* Barra de Filtros, Combobox de Analista e Legenda */}
       <section className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-3.5 mb-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {[
               { id: 'todos', label: 'Todos' },
               { id: 'manha', label: 'Manhã (06h-15h)' },
@@ -466,11 +513,15 @@ export default function App() {
                 {t.label}
               </button>
             ))}
+            <HelpTip
+              title="Filtros, Busca e Calendário Individual"
+              text="Filtre a grade por turno, selecione ou digite o nome de um colaborador para abrir o Calendário Mensal Individual dele, ou marque 'Apenas dias c/ alerta' para isolar dias com baixa cobertura."
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Menu Suspenso Digitável (Combobox) para Analista */}
-            <div ref={dropdownRef} className="relative min-w-[230px]">
+            <div ref={dropdownRef} className="relative min-w-[265px]">
               <div className="relative flex items-center">
                 <Search className="w-3.5 h-3.5 text-blue-300/70 absolute left-3 pointer-events-none" />
                 <input
@@ -483,7 +534,7 @@ export default function App() {
                     setAnalistaSelecionadoId('');
                     setDropdownAberto(true);
                   }}
-                  className="w-full bg-[#060d1f] border border-blue-800/80 rounded-xl pl-8 pr-14 py-1.5 text-xs text-white placeholder:text-blue-300/50 focus:outline-none focus:border-cyan-400"
+                  className="w-full bg-[#060d1f] border border-blue-800/80 rounded-xl pl-8 pr-12 py-1.5 text-xs text-white placeholder:text-blue-300/50 focus:outline-none focus:border-cyan-400"
                 />
                 {(buscaAnalista || analistaSelecionadoId) && (
                   <button
@@ -531,11 +582,7 @@ export default function App() {
                       <button
                         type="button"
                         key={a.id}
-                        onClick={() => {
-                          setAnalistaSelecionadoId(a.id);
-                          setBuscaAnalista(a.nome);
-                          setDropdownAberto(false);
-                        }}
+                        onClick={() => selecionarAnalistaParaCalendario(a)}
                         className={`w-full text-left px-3 py-2 hover:bg-blue-900/60 flex items-center justify-between ${
                           analistaSelecionadoId === a.id ? 'bg-blue-600/30 text-white font-semibold' : 'text-blue-100'
                         }`}
@@ -599,13 +646,36 @@ export default function App() {
         </div>
       </section>
 
+      {/* Calendário Mensal Individual quando um colaborador é selecionado */}
+      {analistaSelecionadoObj && (
+        <AnalystCalendarView
+          analista={analistaSelecionadoObj}
+          mesAtual={mesAtual}
+          excecoesMap={excecoesMap}
+          dataInspecao={dataInspecao}
+          isAdmin={isAdmin}
+          onSelectDate={setDataInspecao}
+          onEditCell={setModalEdicao}
+          onClose={() => {
+            setAnalistaSelecionadoId('');
+            setBuscaAnalista('');
+          }}
+        />
+      )}
+
       {/* Grade Mensal Agrupada por Turno */}
       <div className="overflow-x-auto rounded-2xl border border-blue-900/60 bg-[#0b1736]/80 shadow-xl">
         <table className="w-full text-xs border-collapse">
           <thead>
             <tr className="border-b border-blue-900/60">
               <th rowSpan={2} className="sticky left-0 z-20 bg-[#071128] px-3 py-3 text-left text-[11px] font-bold text-blue-300/80 min-w-[85px] border-r border-blue-900/60">
-                DIA / SEM
+                <div className="flex items-center gap-1">
+                  <span>DIA / SEM</span>
+                  <HelpTip
+                    title="Grade Mensal de Escala"
+                    text="Exibe o ciclo automático 4×2 (4 dias trabalhando, 1 Folga, 1 DSR) para toda a equipe. Pontos brancos indicam ajustes manuais. Clique no dia para inspecionar na Visão Agora, no nome do analista para abrir o calendário mensal dele, ou em qualquer célula (Gestão) para editar."
+                  />
+                </div>
               </th>
               <th rowSpan={2} className="bg-[#071128] px-2.5 py-3 text-center text-[11px] font-bold text-blue-300/80 min-w-[72px] border-r border-blue-900/60">
                 COBERT.
@@ -623,7 +693,12 @@ export default function App() {
 
             <tr className="bg-[#071128] border-b border-blue-900/60">
               {analistasVisiveis.map((a) => (
-                <th key={a.id} className="px-2 py-2.5 text-center border-r border-blue-900/50 min-w-[115px]">
+                <th
+                  key={a.id}
+                  onClick={() => selecionarAnalistaParaCalendario(a)}
+                  title="Clique para abrir o calendário mensal deste colaborador"
+                  className="px-2 py-2.5 text-center border-r border-blue-900/50 min-w-[115px] cursor-pointer hover:bg-blue-900/40 transition"
+                >
                   <div className="font-bold text-white truncate">{a.nome}</div>
                   <div className="text-[10px] text-blue-300/70 font-normal">
                     {a.escala} • {a.cargo || 'Analista NOC'}
@@ -678,6 +753,12 @@ export default function App() {
                     {analistasVisiveis.map((a) => {
                       const info = calcularStatusDia(a, d.iso, excecoesMap);
                       const cfg = STATUS_CONFIG[info.status] || STATUS_CONFIG.Trabalhando;
+                      const feriasCell =
+                        info.status === 'Férias' ? obterFeriasNoDia(a, d.iso, excecoesMap) : null;
+                      const tooltipTexto = feriasCell
+                        ? `Férias: saída ${formatDateBR(feriasCell.inicioISO)} • ${feriasCell.dias} dias • retorno ${formatDateBR(feriasCell.retornoISO)}`
+                        : info.obs || info.status;
+
                       return (
                         <td
                           key={a.id}
@@ -692,7 +773,7 @@ export default function App() {
                               manual: info.manual,
                             })
                           }
-                          title={info.obs || info.status}
+                          title={tooltipTexto}
                           className={`px-1.5 py-1.5 text-center border-r border-blue-900/40 ${
                             isAdmin ? 'cursor-pointer hover:brightness-125' : ''
                           }`}

@@ -37,7 +37,30 @@ export function formatDateISO(date) {
   return `${y}-${m}-${d}`;
 }
 
-// Calcula a data de início (Dia 1 do ciclo) a partir de uma data de referência e posição no ciclo (0 a 5)
+export function formatDateBR(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+export function formatDateShortBR(dateStr) {
+  if (!dateStr) return '';
+  const [, m, d] = dateStr.split('-');
+  return `${d}/${m}`;
+}
+
+export function diffDaysISO(startISO, endISO) {
+  const a = parseLocalDate(startISO);
+  const b = parseLocalDate(endISO);
+  return Math.round((b - a) / (1000 * 60 * 60 * 24));
+}
+
+export function addDaysISO(dateStr, days) {
+  const d = parseLocalDate(dateStr);
+  d.setDate(d.getDate() + days);
+  return formatDateISO(d);
+}
+
 export function calcularDataBasePorPosicao(dataReferenciaISO, offsetNoCiclo = 0) {
   const dt = parseLocalDate(dataReferenciaISO);
   dt.setDate(dt.getDate() - Number(offsetNoCiclo || 0));
@@ -96,11 +119,115 @@ export function calcularStatusDia(analista, dateStr, excecoesMap) {
     return { status: 'Trabalhando', obs: '', manual: false };
   }
 
-  // Sequência 4x2 contínua: 0,1,2,3 = Trabalhando | 4 = Folga | 5 = DSR
   const ciclo = ((diffDias % 6) + 6) % 6;
   if (ciclo < 4) return { status: 'Trabalhando', obs: '', manual: false };
   if (ciclo === 4) return { status: 'Folga', obs: '', manual: false };
   return { status: 'DSR', obs: '', manual: false };
+}
+
+// Agrupa todos os períodos contínuos de férias de um colaborador
+export function extrairBlocosFeriasAnalista(analista, excecoesMap) {
+  const datasFerias = Object.values(excecoesMap)
+    .filter((ex) => ex.analistaId === analista.id && ex.status === 'Férias' && ex.data)
+    .map((ex) => ex.data)
+    .sort();
+
+  if (datasFerias.length === 0) return [];
+
+  const blocos = [];
+  let inicio = datasFerias[0];
+  let anterior = datasFerias[0];
+
+  const fecharBloco = (ini, fim) => {
+    const dias = diffDaysISO(ini, fim) + 1;
+    const retornoISO = addDaysISO(fim, 1);
+
+    // Verifica qual o primeiro dia efetivamente trabalhado após o retorno
+    let retornoUtilISO = retornoISO;
+    for (let i = 0; i < 7; i++) {
+      const candidato = addDaysISO(retornoISO, i);
+      const st = calcularStatusDia(analista, candidato, excecoesMap).status;
+      if (STATUS_CONFIG[st]?.ativo) {
+        retornoUtilISO = candidato;
+        break;
+      }
+    }
+
+    const turnoObj = TURNOS.find((t) => t.id === analista.turno);
+
+    blocos.push({
+      id: `${analista.id}_${ini}`,
+      analista,
+      turnoLabel: turnoObj?.label || analista.turno,
+      inicioISO: ini,
+      fimISO: fim,
+      dias,
+      retornoISO,
+      retornoUtilISO,
+    });
+  };
+
+  for (let i = 1; i < datasFerias.length; i++) {
+    const atual = datasFerias[i];
+    if (diffDaysISO(anterior, atual) === 1) {
+      anterior = atual;
+    } else if (diffDaysISO(anterior, atual) > 1) {
+      fecharBloco(inicio, anterior);
+      inicio = atual;
+      anterior = atual;
+    }
+  }
+  fecharBloco(inicio, anterior);
+
+  return blocos;
+}
+
+// Retorna o bloco de férias ativo para um analista em uma data específica
+export function obterFeriasNoDia(analista, dateStr, excecoesMap) {
+  const blocos = extrairBlocosFeriasAnalista(analista, excecoesMap);
+  return blocos.find((b) => b.inicioISO <= dateStr && b.fimISO >= dateStr) || null;
+}
+
+// Consolida quem já está de férias e quem são os próximos a sair
+export function consolidarPainelFerias(equipe, excecoesMap, dataReferenciaISO) {
+  const emAndamento = [];
+  const proximas = [];
+  const recentes = [];
+
+  equipe.forEach((analista) => {
+    const blocos = extrairBlocosFeriasAnalista(analista, excecoesMap);
+    blocos.forEach((b) => {
+      if (b.inicioISO <= dataReferenciaISO && b.fimISO >= dataReferenciaISO) {
+        const diasDecorridos = diffDaysISO(b.inicioISO, dataReferenciaISO) + 1;
+        const diasRestantes = diffDaysISO(dataReferenciaISO, b.fimISO);
+        emAndamento.push({
+          ...b,
+          diasDecorridos,
+          diasRestantes,
+        });
+      } else if (b.inicioISO > dataReferenciaISO) {
+        const diasParaSair = diffDaysISO(dataReferenciaISO, b.inicioISO);
+        proximas.push({
+          ...b,
+          diasParaSair,
+        });
+      } else {
+        const diasDesdeRetorno = diffDaysISO(b.retornoISO, dataReferenciaISO);
+        if (diasDesdeRetorno >= 0 && diasDesdeRetorno <= 30) {
+          recentes.push({
+            ...b,
+            diasDesdeRetorno,
+          });
+        }
+      }
+    });
+  });
+
+  emAndamento.sort((a, b) => a.retornoISO.localeCompare(b.retornoISO));
+  proximas.sort((a, b) => a.inicioISO.localeCompare(b.inicioISO));
+  recentes.sort((a, b) => b.fimISO.localeCompare(a.fimISO));
+
+  return { emAndamento, proximas, recentes };
 }
 
 export function avaliarCoberturaTurno(turnoId, analistasDoTurno, dateStr, excecoesMap) {
@@ -115,7 +242,8 @@ export function avaliarCoberturaTurno(turnoId, analistasDoTurno, dateStr, exceco
       ativosLista.push({ ...a, status: info.status, obs: info.obs });
       if (info.status === 'Home') home++;
     } else {
-      ausentesLista.push({ ...a, status: info.status, obs: info.obs });
+      const feriasInfo = info.status === 'Férias' ? obterFeriasNoDia(a, dateStr, excecoesMap) : null;
+      ausentesLista.push({ ...a, status: info.status, obs: info.obs, feriasInfo });
     }
   });
 
