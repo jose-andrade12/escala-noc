@@ -13,7 +13,12 @@ apiKey: "AIzaSyCeufQZcg-3b6YfOm0MGoBjGl-9bVQ9lj8",
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({
+  prompt: 'select_account'
+});
+
 export const db = getFirestore(app);
 
 export const ADMIN_EMAILS = [

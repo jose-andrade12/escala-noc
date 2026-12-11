@@ -20,7 +20,7 @@ export default function LoginScreen({ erroAcesso, onAtivarToken }) {
     setCarregando(true);
     try {
       await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), senha);
-    } catch (err) {
+    } catch {
       setErro('E-mail ou senha inválidos, ou conta ainda não ativada com Token.');
     } finally {
       setCarregando(false);
@@ -44,6 +44,22 @@ export default function LoginScreen({ erroAcesso, onAtivarToken }) {
       await onAtivarToken(email, token, senha);
     } catch (err) {
       setErro(err.message || 'Não foi possível validar o token.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  const handleLoginGoogleGestao = async () => {
+    setErro('');
+    setSucesso('');
+    setCarregando(true);
+    try {
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      if (err.code !== 'auth/popup-closed-by-user') {
+        setErro('Não foi possível abrir a seleção de conta Google. Tente novamente.');
+      }
     } finally {
       setCarregando(false);
     }
@@ -246,10 +262,11 @@ export default function LoginScreen({ erroAcesso, onAtivarToken }) {
             </p>
             <button
               type="button"
-              onClick={() => signInWithPopup(auth, googleProvider)}
+              disabled={carregando}
+              onClick={handleLoginGoogleGestao}
               className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-medium py-2.5 px-4 rounded-xl text-xs transition"
             >
-              <LogIn className="w-4 h-4" /> Entrar com Conta Google da Gestão
+              <LogIn className="w-4 h-4" /> {carregando ? 'Abrindo contas...' : 'Escolher Conta Google da Gestão'}
             </button>
           </div>
         )}
