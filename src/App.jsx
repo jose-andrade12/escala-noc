@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, getRedirectResult } from 'firebase/auth';
 import {
   ChevronLeft, ChevronRight, LogOut, CalendarPlus, Users,
   Download, Upload, Trash2, RefreshCw, Search, Shield, AlertTriangle,
@@ -15,6 +15,7 @@ import {
 } from './utils/scheduleEngine';
 import LoginScreen from './components/LoginScreen';
 import CoveragePanel from './components/CoveragePanel';
+import OnlineUsersBadge from './components/OnlineUsersBadge';
 import VacationsPanel from './components/VacationsPanel';
 import AnalystCalendarView from './components/AnalystCalendarView';
 import HelpTip from './components/HelpTip';
@@ -23,6 +24,122 @@ import TeamModal from './components/TeamModal';
 import { ChangePasswordModal, UpdatePhotoModal } from './components/ProfileModals';
 
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const TURNOS_VALIDOS = new Set(TURNOS.map((t) => t.id));
+const STATUS_VALIDOS = new Set(Object.keys(STATUS_CONFIG));
+const SAFE_ID_REGEX = /^[a-z0-9][a-z0-9-]{0,78}[a-z0-9]$|^[a-z0-9]$/i;
+const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+function isValidCalendarDateISO(dateStr) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+// Bloqueia esquemas inseguros (javascript:, data:image/svg+xml, http:) e limites excessivos em avatares
+function sanitizarUrlFoto(url) {
+  if (!url || typeof url !== 'string') return '';
+  const limpa = url.trim();
+  if (
+    limpa.length <= 160000 &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,[a-zA-Z0-9+/=]+$/i.test(limpa)
+  ) {
+    return limpa;
+  }
+  try {
+    const parsed = new URL(limpa);
+    if (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      limpa.length <= 500
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+// Previne CSV Formula Injection (=, +, -, @, tab, CR) e escapa aspas/quebras de linha
+function sanitizarCelulaCSV(valor) {
+  const normalizado = String(valor ?? '').replace(/\r?\n/g, ' ');
+  const protegido = /^[=+\-@\t\r]/.test(normalizado) ? `'${normalizado}` : normalizado;
+  return `"${protegido.replace(/"/g, '""')}"`;
+}
+
+// Valida estrutura, tipos, datas reais e whitelist de campos antes de gravar backup JSON no Firestore
+function validarESanitizarBackup(dados) {
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
+    throw new Error('Estrutura raiz do backup inválida.');
+  }
+
+  const equipeSanitizada = [];
+  const idsEquipe = new Set();
+
+  if (Array.isArray(dados.equipe)) {
+    if (dados.equipe.length > 200) {
+      throw new Error('Limite máximo de 200 colaboradores excedido no arquivo.');
+    }
+    for (const item of dados.equipe) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '').trim().toLowerCase();
+      const nome = String(item.nome || '').trim().slice(0, 80);
+      if (!id || !SAFE_ID_REGEX.test(id) || !nome || idsEquipe.has(id)) continue;
+
+      const emailBruto = String(item.email || '').trim().toLowerCase().slice(0, 120);
+      const emailValido = emailBruto && EMAIL_REGEX.test(emailBruto) ? emailBruto : '';
+
+      idsEquipe.add(id);
+      equipeSanitizada.push({
+        id,
+        nome,
+        email: emailValido,
+        fotoUrl: sanitizarUrlFoto(item.fotoUrl),
+        cargo: String(item.cargo || 'Analista NOC').trim().slice(0, 80),
+        turno: TURNOS_VALIDOS.has(item.turno) ? item.turno : 'manha',
+        escala: item.escala === '5x2' ? '5x2' : '4x2',
+        ordem: Math.min(200, Math.max(1, Number(item.ordem) || 1)),
+        dataBase: isValidCalendarDateISO(item.dataBase) ? item.dataBase : '2026-12-01',
+        ativo: item.ativo !== false,
+      });
+    }
+  }
+
+  const excecoesSanitizadas = {};
+  if (dados.excecoes && typeof dados.excecoes === 'object' && !Array.isArray(dados.excecoes)) {
+    const entradas = Object.entries(dados.excecoes);
+    if (entradas.length > 5000) {
+      throw new Error('Limite máximo de 5.000 registros de exceção excedido.');
+    }
+    for (const [chave, val] of entradas) {
+      if (!val || typeof val !== 'object') continue;
+      const analistaId = String(val.analistaId || '').trim().toLowerCase();
+      const data = String(val.data || '').trim();
+      const status = String(val.status || '').trim();
+
+      if (!SAFE_ID_REGEX.test(analistaId)) continue;
+      if (idsEquipe.size > 0 && !idsEquipe.has(analistaId)) continue;
+      if (!isValidCalendarDateISO(data)) continue;
+      if (!STATUS_VALIDOS.has(status)) continue;
+      if (chave !== `${analistaId}_${data}`) continue;
+
+      excecoesSanitizadas[chave] = {
+        analistaId,
+        data,
+        status,
+        obs: String(val.obs || '').trim().slice(0, 200),
+      };
+    }
+  }
+
+  if (equipeSanitizada.length === 0 && Object.keys(excecoesSanitizadas).length === 0) {
+    throw new Error('Nenhum registro válido de equipe ou exceções encontrado no JSON.');
+  }
+
+  return { equipe: equipeSanitizada, excecoes: excecoesSanitizadas };
+}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -60,11 +177,29 @@ export default function App() {
     setMostrarAjudaIOS,
   } = usePWAInstall();
 
+  // Monitora autenticação Firebase (pop-up e retorno de redirecionamento OAuth)
   useEffect(() => {
-    return onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      setAuthReady(true);
+    let ativo = true;
+
+    getRedirectResult(auth)
+      .then((res) => {
+        if (ativo && res?.user) {
+          setUser(res.user);
+        }
+      })
+      .catch(() => {});
+
+    const unsub = onAuthStateChanged(auth, (u) => {
+      if (ativo) {
+        setUser(u);
+        setAuthReady(true);
+      }
     });
+
+    return () => {
+      ativo = false;
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -90,7 +225,7 @@ export default function App() {
 
   const {
     usuarioAtivo, isAdmin, perfilAtual, equipe, excecoesMap, usuariosAutorizados,
-    loading, erroAcesso, erroFirebase,
+    usuariosOnline, loading, erroAcesso, erroFirebase,
     iniciarSessaoOffline, encerrarSessao,
     ativarContaComToken, aprovarAcessoManual, alterarSenhaPropria, atualizarFotoPropria,
     salvarExcecao, removerExcecao, aplicarSequencia4x2APartirDe,
@@ -98,6 +233,31 @@ export default function App() {
     reordenarAnalistas, alternarBloqueioAcesso, regenerarTokenAcesso,
     removerMembroEquipe, popularEquipeInicial, restaurarBackupJSON
   } = useEscala(user);
+
+  const emailSessaoAtual = usuarioAtivo?.email?.toLowerCase() || '';
+
+  // Isolamento de sessão: limpa modais e filtros em memória ao sair ou trocar de conta
+  useEffect(() => {
+    setModalEdicao(null);
+    setModalEquipe(false);
+    setModalSenha(false);
+    setModalFoto(false);
+    setAnalistaSelecionadoId('');
+    setBuscaAnalista('');
+  }, [emailSessaoAtual]);
+
+  const handleLogoutSeguro = async () => {
+    setModalEdicao(null);
+    setModalEquipe(false);
+    setModalSenha(false);
+    setModalFoto(false);
+    setAnalistaSelecionadoId('');
+    setBuscaAnalista('');
+    await encerrarSessao();
+  };
+
+  // Escrita restrita a gestor com sessão online validada no Firebase Auth
+  const podeEditar = Boolean(isAdmin && user && isOnline);
 
   const analistaSelecionadoObj = useMemo(
     () => equipe.find((a) => a.id === analistaSelecionadoId) || null,
@@ -166,12 +326,19 @@ export default function App() {
   };
 
   const exportarCSV = () => {
-    const cabecalho = ['Dia', 'Semana', 'Cobertura_Min', ...analistasVisiveis.map((a) => a.nome)];
+    const cabecalho = [
+      '"Dia"',
+      '"Semana"',
+      '"Cobertura_Min"',
+      ...analistasVisiveis.map((a) => sanitizarCelulaCSV(a.nome)),
+    ];
     const linhas = diasDoMes.map((d) => [
-      d.dia,
-      d.semana,
-      `${d.cobertura.menorAtivos}/${d.cobertura.totalTurnoMenor}`,
-      ...analistasVisiveis.map((a) => calcularStatusDia(a, d.iso, excecoesMap).status),
+      `"${d.dia}"`,
+      `"${d.semana}"`,
+      `"${d.cobertura.menorAtivos}/${d.cobertura.totalTurnoMenor}"`,
+      ...analistasVisiveis.map((a) =>
+        sanitizarCelulaCSV(calcularStatusDia(a, d.iso, excecoesMap).status)
+      ),
     ]);
     const csv = [cabecalho, ...linhas].map((l) => l.join(';')).join('\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -180,9 +347,11 @@ export default function App() {
     link.href = url;
     link.download = `escala-noc-${mesAtual.ano}-${String(mesAtual.mes + 1).padStart(2, '0')}.csv`;
     link.click();
+    URL.revokeObjectURL(url);
   };
 
   const exportarJSON = () => {
+    if (!podeEditar) return;
     const payload = {
       exportadoEm: new Date().toISOString(),
       equipe,
@@ -194,19 +363,33 @@ export default function App() {
     link.href = url;
     link.download = `backup-escala-noc-${formatDateISO(new Date())}.json`;
     link.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleImportarJSON = (e) => {
+    if (!podeEditar) return;
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      alert('O arquivo de backup excede o limite máximo de 2 MB.');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const dados = JSON.parse(ev.target.result);
-        await restaurarBackupJSON(dados);
-        alert('Backup restaurado com sucesso!');
-      } catch {
-        alert('Arquivo JSON inválido.');
+        const bruto = JSON.parse(ev.target.result);
+        const dadosValidados = validarESanitizarBackup(bruto);
+        const confirmar = confirm(
+          `Deseja restaurar este backup?\n\n• ${dadosValidados.equipe.length} colaboradores\n• ${Object.keys(dadosValidados.excecoes).length} lançamentos de escala\n\nRegistros com o mesmo ID serão sobrescritos.`
+        );
+        if (!confirmar) return;
+        await restaurarBackupJSON(dadosValidados);
+        alert(
+          `Backup restaurado com sucesso! (${dadosValidados.equipe.length} colaboradores e ${Object.keys(dadosValidados.excecoes).length} registros)`
+        );
+      } catch (err) {
+        alert(`Falha ao importar backup: ${err.message || 'Arquivo JSON inválido.'}`);
       }
     };
     reader.readAsText(file);
@@ -229,6 +412,7 @@ export default function App() {
         erroAcesso={erroAcesso}
         onAtivarToken={ativarContaComToken}
         onLoginOffline={iniciarSessaoOffline}
+        onLoginSuccess={(u) => setUser(u)}
       />
     );
   }
@@ -239,6 +423,8 @@ export default function App() {
 
   const nomeMes = new Date(mesAtual.ano, mesAtual.mes, 1).toLocaleDateString('pt-BR', { month: 'long' });
   const isLoginSenha = user?.providerData?.some((p) => p.providerId === 'password');
+  const fotoPerfilSegura = sanitizarUrlFoto(perfilAtual.fotoUrl);
+  const sessaoOnlineAtiva = Boolean(isOnline && user);
 
   return (
     <div className="min-h-screen bg-[#060d1f] text-slate-100 p-2.5 sm:p-4 md:p-5 pb-10">
@@ -254,7 +440,7 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <h1 className="text-sm sm:text-lg font-bold text-white">Gestão de Escala 4×2</h1>
                 <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">NOC 24×7</span>
-                {!isOnline && (
+                {!sessaoOnlineAtiva && (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 border border-amber-400/50 text-amber-300 px-2 py-0.5 rounded-full">
                     <WifiOff className="w-3 h-3" /> Offline
                   </span>
@@ -262,8 +448,12 @@ export default function App() {
               </div>
               <p className="text-[11px] text-blue-200/70">
                 Monitoramento •{' '}
-                <strong className={isAdmin ? 'text-cyan-300' : 'text-emerald-300'}>
-                  {isAdmin ? 'Visão Gestão (Edição)' : 'Visão Analista (Leitura)'}
+                <strong className={podeEditar ? 'text-cyan-300' : 'text-emerald-300'}>
+                  {podeEditar
+                    ? 'Visão Gestão (Edição)'
+                    : isAdmin
+                    ? 'Visão Gestão (Consulta Offline)'
+                    : 'Visão Analista (Leitura)'}
                 </strong>
               </p>
             </div>
@@ -281,7 +471,7 @@ export default function App() {
               </button>
             )}
             <button
-              onClick={encerrarSessao}
+              onClick={handleLogoutSeguro}
               title="Sair"
               className="p-2 bg-[#060d1f] hover:bg-rose-950/60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70"
             >
@@ -290,21 +480,23 @@ export default function App() {
           </div>
         </div>
 
-        {/* Card de Perfil + Seletor de Mês */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+        {/* Card de Perfil + Seletor de Mês + Quem Está Logado */}
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-2.5">
           {/* Card de Perfil */}
           <div className="flex items-center justify-between sm:justify-start gap-2.5 bg-[#060d1f] border border-blue-800/70 rounded-xl px-3 py-1.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => setModalFoto(true)}
-                title="Alterar foto de perfil"
-                className="relative group shrink-0"
+                disabled={!sessaoOnlineAtiva}
+                onClick={() => sessaoOnlineAtiva && setModalFoto(true)}
+                title={sessaoOnlineAtiva ? 'Alterar foto de perfil' : 'Indisponível no modo offline'}
+                className="relative group shrink-0 disabled:cursor-default"
               >
-                {perfilAtual.fotoUrl ? (
+                {fotoPerfilSegura ? (
                   <img
-                    src={perfilAtual.fotoUrl}
+                    src={fotoPerfilSegura}
                     alt={perfilAtual.nome}
+                    referrerPolicy="no-referrer"
                     className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-cyan-400/60"
                   />
                 ) : (
@@ -312,9 +504,11 @@ export default function App() {
                     {perfilAtual.nome.slice(0, 2).toUpperCase()}
                   </div>
                 )}
-                <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-blue-600 border border-[#060d1f] flex items-center justify-center">
-                  <Camera className="w-2.5 h-2.5 text-white" />
-                </span>
+                {sessaoOnlineAtiva && (
+                  <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-blue-600 border border-[#060d1f] flex items-center justify-center">
+                    <Camera className="w-2.5 h-2.5 text-white" />
+                  </span>
+                )}
               </button>
 
               <div className="leading-tight min-w-0">
@@ -323,7 +517,7 @@ export default function App() {
               </div>
             </div>
 
-            {isLoginSenha && (
+            {isLoginSenha && sessaoOnlineAtiva && (
               <button
                 type="button"
                 onClick={() => setModalSenha(true)}
@@ -353,6 +547,13 @@ export default function App() {
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+
+          {/* Indicador em Tempo Real: Quem está logado agora */}
+          <OnlineUsersBadge
+            usuariosOnline={sessaoOnlineAtiva ? usuariosOnline : []}
+            perfilAtual={perfilAtual}
+            isOnline={sessaoOnlineAtiva}
+          />
         </div>
 
         {/* Botões de Ação */}
@@ -367,7 +568,7 @@ export default function App() {
             </button>
           )}
 
-          {isAdmin && equipe.length === 0 && !loading && (
+          {podeEditar && equipe.length === 0 && !loading && (
             <button
               onClick={popularEquipeInicial}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
@@ -376,7 +577,7 @@ export default function App() {
             </button>
           )}
 
-          {isAdmin && (
+          {podeEditar && (
             <>
               <button
                 onClick={() => setModalEdicao({ modo: 'lote', data: dataInspecao })}
@@ -421,7 +622,7 @@ export default function App() {
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
 
-          {isAdmin && (
+          {podeEditar && (
             <>
               <button
                 onClick={exportarJSON}
@@ -443,7 +644,7 @@ export default function App() {
           )}
 
           <button
-            onClick={encerrarSessao}
+            onClick={handleLogoutSeguro}
             title="Sair"
             className="hidden xl:flex p-2 bg-[#060d1f] hover:bg-rose-950/60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70"
           >
@@ -745,7 +946,7 @@ export default function App() {
           mesAtual={mesAtual}
           excecoesMap={excecoesMap}
           dataInspecao={dataInspecao}
-          isAdmin={isAdmin}
+          isAdmin={podeEditar}
           onSelectDate={setDataInspecao}
           onEditCell={setModalEdicao}
           onClose={() => {
@@ -755,7 +956,7 @@ export default function App() {
         />
       )}
 
-      {/* Visualização Mobile em Cartões Diários (exibida automaticamente em telas pequenas, salvo se usuário escolher Tabela) */}
+      {/* Visualização Mobile em Cartões Diários */}
       <div className={`${modoGrade === 'tabela' ? 'hidden' : 'block md:hidden'} space-y-2.5`}>
         {diasFiltrados.length === 0 ? (
           <div className="bg-[#0b1736]/80 border border-blue-900/60 rounded-2xl p-6 text-center text-xs text-blue-200/70">
@@ -810,7 +1011,7 @@ export default function App() {
                         type="button"
                         key={a.id}
                         onClick={() =>
-                          isAdmin
+                          podeEditar
                             ? setModalEdicao({
                                 modo: 'unico',
                                 analista: a,
@@ -939,7 +1140,7 @@ export default function App() {
                         <td
                           key={a.id}
                           onClick={() =>
-                            isAdmin &&
+                            podeEditar &&
                             setModalEdicao({
                               modo: 'unico',
                               analista: a,
@@ -951,7 +1152,7 @@ export default function App() {
                           }
                           title={tooltipTexto}
                           className={`px-1.5 py-1.5 text-center border-r border-blue-900/40 ${
-                            isAdmin ? 'cursor-pointer hover:brightness-125' : ''
+                            podeEditar ? 'cursor-pointer hover:brightness-125' : ''
                           }`}
                         >
                           <span className={`inline-block w-full py-1 px-1.5 rounded-lg border text-[11px] font-medium relative ${cfg.badge}`}>
@@ -1006,7 +1207,7 @@ export default function App() {
         </div>
       )}
 
-      {isAdmin && modalEdicao && (
+      {podeEditar && modalEdicao && (
         <EditModal
           alvo={modalEdicao}
           equipe={equipe}
@@ -1018,10 +1219,10 @@ export default function App() {
         />
       )}
 
-      {isAdmin && modalEquipe && (
+      {podeEditar && modalEquipe && (
         <TeamModal
           equipe={equipe}
-          usuariosAutorizados={usuariosAutorizados}
+          usuariosAutorizados={podeEditar ? usuariosAutorizados : []}
           onClose={() => setModalEquipe(false)}
           onSaveMember={salvarMembroEquipe}
           onReorderMembers={reordenarAnalistas}
@@ -1033,14 +1234,14 @@ export default function App() {
         />
       )}
 
-      {modalSenha && (
+      {sessaoOnlineAtiva && modalSenha && (
         <ChangePasswordModal
           onClose={() => setModalSenha(false)}
           onChangePassword={alterarSenhaPropria}
         />
       )}
 
-      {modalFoto && (
+      {sessaoOnlineAtiva && modalFoto && (
         <UpdatePhotoModal
           perfil={perfilAtual}
           onClose={() => setModalFoto(false)}
