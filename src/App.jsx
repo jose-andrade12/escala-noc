@@ -580,9 +580,10 @@ export default function App() {
             )}
           </div>
 
-          <OnlineUsersBadge
+         <OnlineUsersBadge
             usuariosOnline={sessaoOnlineAtiva ? usuariosOnline : []}
             perfilAtual={perfilAtual}
+            equipe={equipe}
             isOnline={sessaoOnlineAtiva}
           />
 

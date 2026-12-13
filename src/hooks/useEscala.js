@@ -179,6 +179,25 @@ export function useEscala(user) {
   const isDelegatedGestor = Boolean(!isMasterAdmin && perfilAtual?.role === 'gestor');
   const isAdmin = Boolean(isMasterAdmin || isDelegatedGestor);
 
+  // Garante que o cargo do usuário logado sempre reflita o cargo oficial da tabela 'equipe'
+  const perfilEfetivo = useMemo(() => {
+    if (!perfilAtual) return null;
+    if (isMasterAdmin) return perfilAtual;
+
+    const emailNorm = perfilAtual.email?.trim().toLowerCase();
+    const membroEquipe = equipeBruta.find(
+      (m) => m.email && m.email.trim().toLowerCase() === emailNorm
+    );
+
+    if (membroEquipe?.cargo && String(membroEquipe.cargo).trim()) {
+      return {
+        ...perfilAtual,
+        cargo: String(membroEquipe.cargo).trim(),
+      };
+    }
+    return perfilAtual;
+  }, [perfilAtual, equipeBruta, isMasterAdmin]);
+
   const areas = useMemo(() => {
     const mapa = new Map();
     mapa.set(AREA_PADRAO_ID, AREA_PADRAO_NOC);
@@ -193,23 +212,23 @@ export function useEscala(user) {
   }, [areasCustomizadas]);
 
   const areasDisponiveisUsuario = useMemo(() => {
-    if (!perfilAtual) return [];
-    if (isMasterAdmin || perfilAtual.areaId === 'todas') return areas;
-    const areaPermitida = normalizarAreaId(perfilAtual.areaId);
+    if (!perfilEfetivo) return [];
+    if (isMasterAdmin || perfilEfetivo.areaId === 'todas') return areas;
+    const areaPermitida = normalizarAreaId(perfilEfetivo.areaId);
     return areas.filter((a) => a.id === areaPermitida);
-  }, [areas, isMasterAdmin, perfilAtual]);
+  }, [areas, isMasterAdmin, perfilEfetivo]);
 
   useEffect(() => {
-    if (!perfilAtual) return;
-    if (!isMasterAdmin && perfilAtual.areaId && perfilAtual.areaId !== 'todas') {
-      const permitida = normalizarAreaId(perfilAtual.areaId);
+    if (!perfilEfetivo) return;
+    if (!isMasterAdmin && perfilEfetivo.areaId && perfilEfetivo.areaId !== 'todas') {
+      const permitida = normalizarAreaId(perfilEfetivo.areaId);
       if (areaAtualId !== permitida) setAreaAtualId(permitida);
       return;
     }
     if (areasDisponiveisUsuario.length > 0 && !areasDisponiveisUsuario.some((a) => a.id === areaAtualId)) {
       setAreaAtualId(areasDisponiveisUsuario[0].id);
     }
-  }, [perfilAtual, isMasterAdmin, areasDisponiveisUsuario, areaAtualId]);
+  }, [perfilEfetivo, isMasterAdmin, areasDisponiveisUsuario, areaAtualId]);
 
   const areaAtual = useMemo(
     () => areas.find((a) => a.id === areaAtualId) || AREA_PADRAO_NOC,
@@ -236,6 +255,7 @@ export function useEscala(user) {
     setRegistrosBancoBrutos({});
   };
 
+  // Normaliza documentos legados sem 'areaId' e sincroniza cargos da 'equipe' para 'usuarios_autorizados'
   useEffect(() => {
     if (!isMasterAdmin || !user || !navigator.onLine || backfillExecutadoRef.current) return;
     backfillExecutadoRef.current = true;
@@ -244,6 +264,8 @@ export function useEscala(user) {
       try {
         const colecoes = ['equipe', 'excecoes', 'banco_horas_feriados', 'banco_horas_registros'];
         const operacoes = [];
+        const membrosPorEmail = new Map();
+
         for (const nomeCol of colecoes) {
           const snap = await getDocs(collection(db, nomeCol));
           snap.docs.forEach((d) => {
@@ -255,8 +277,28 @@ export function useEscala(user) {
                 dados: { areaId: AREA_PADRAO_ID },
               });
             }
+            if (nomeCol === 'equipe' && data.email && data.cargo) {
+              membrosPorEmail.set(String(data.email).trim().toLowerCase(), String(data.cargo).trim());
+            }
           });
         }
+
+        if (membrosPorEmail.size > 0) {
+          const usersSnap = await getDocs(collection(db, 'usuarios_autorizados'));
+          usersSnap.docs.forEach((d) => {
+            const uData = d.data();
+            const emailNorm = d.id.trim().toLowerCase();
+            const cargoEquipe = membrosPorEmail.get(emailNorm);
+            if (cargoEquipe && uData.cargo !== cargoEquipe) {
+              operacoes.push({
+                tipo: 'update',
+                ref: doc(db, 'usuarios_autorizados', d.id),
+                dados: { cargo: cargoEquipe },
+              });
+            }
+          });
+        }
+
         if (operacoes.length > 0) {
           await executarOperacoesEmLotes(operacoes);
         }
@@ -408,10 +450,10 @@ export function useEscala(user) {
   }, [user, offlineAdmin, isMasterAdmin]);
 
   useEffect(() => {
-    if (!usuarioAtivo || !perfilAtual) return;
+    if (!usuarioAtivo || !perfilEfetivo) return;
 
-    const acessoGlobal = isMasterAdmin || perfilAtual.areaId === 'todas';
-    const areaRestrita = normalizarAreaId(perfilAtual.areaId);
+    const acessoGlobal = isMasterAdmin || perfilEfetivo.areaId === 'todas';
+    const areaRestrita = normalizarAreaId(perfilEfetivo.areaId);
 
     let unsubAreas = () => {};
     if (acessoGlobal) {
@@ -523,10 +565,10 @@ export function useEscala(user) {
       unsubExcecoes();
       unsubPresenca();
     };
-  }, [usuarioAtivo, perfilAtual, isMasterAdmin]);
+  }, [usuarioAtivo, perfilEfetivo, isMasterAdmin]);
 
   useEffect(() => {
-    if (!usuarioAtivo || !perfilAtual) return;
+    if (!usuarioAtivo || !perfilEfetivo) return;
 
     const docConfigId = areaAtualId === AREA_PADRAO_ID ? 'banco_horas' : `banco_horas_${areaAtualId}`;
     const unsubConfigBanco = onSnapshot(
@@ -540,10 +582,10 @@ export function useEscala(user) {
     );
 
     return () => unsubConfigBanco();
-  }, [usuarioAtivo, perfilAtual, areaAtualId]);
+  }, [usuarioAtivo, perfilEfetivo, areaAtualId]);
 
   useEffect(() => {
-    if (!usuarioAtivo || !perfilAtual) return;
+    if (!usuarioAtivo || !perfilEfetivo) return;
 
     if (!isAdmin && !bancoHorasVisivel) {
       setFeriadosBrutos([]);
@@ -551,8 +593,8 @@ export function useEscala(user) {
       return;
     }
 
-    const acessoGlobal = isMasterAdmin || perfilAtual.areaId === 'todas';
-    const areaRestrita = normalizarAreaId(perfilAtual.areaId);
+    const acessoGlobal = isMasterAdmin || perfilEfetivo.areaId === 'todas';
+    const areaRestrita = normalizarAreaId(perfilEfetivo.areaId);
 
     const montarQueryBanco = (nomeCol, usarFiltroEstrito) => {
       if (acessoGlobal || !usarFiltroEstrito) return collection(db, nomeCol);
@@ -605,7 +647,7 @@ export function useEscala(user) {
       unsubFeriados();
       unsubRegistros();
     };
-  }, [usuarioAtivo, perfilAtual, isAdmin, isMasterAdmin, bancoHorasVisivel]);
+  }, [usuarioAtivo, perfilEfetivo, isAdmin, isMasterAdmin, bancoHorasVisivel]);
 
   const equipe = useMemo(
     () =>
@@ -649,23 +691,23 @@ export function useEscala(user) {
     return mapa;
   }, [registrosBancoBrutos, areaAtualId]);
 
-  // Heartbeat de presença online enviando também o cargo exato do usuário
+  // Heartbeat de presença online enviando o cargo sincronizado com a 'equipe'
   useEffect(() => {
-    if (!user || !perfilAtual) return;
+    if (!user || !perfilEfetivo) return;
 
     const emailNorm = user.email.trim().toLowerCase();
     const refPresenca = doc(db, 'presenca_online', emailNorm);
 
     const registrarPresenca = () => {
       if (!navigator.onLine) return;
-      const roleAtual = isMasterAdmin ? 'admin' : perfilAtual.role || 'analista';
+      const roleAtual = isMasterAdmin ? 'admin' : perfilEfetivo.role || 'analista';
       setDoc(refPresenca, {
         email: emailNorm,
-        nome: String(perfilAtual.nome || emailNorm).slice(0, 80),
-        cargo: String(perfilAtual.cargo || resolverCargoPadrao(roleAtual)).slice(0, 80),
-        fotoUrl: sanitizarUrlAvatar(perfilAtual.fotoUrl || ''),
+        nome: String(perfilEfetivo.nome || emailNorm).slice(0, 80),
+        cargo: String(perfilEfetivo.cargo || resolverCargoPadrao(roleAtual)).slice(0, 80),
+        fotoUrl: sanitizarUrlAvatar(perfilEfetivo.fotoUrl || ''),
         role: roleAtual,
-        areaId: isMasterAdmin ? areaAtualId : perfilAtual.areaId || AREA_PADRAO_ID,
+        areaId: isMasterAdmin ? areaAtualId : perfilEfetivo.areaId || AREA_PADRAO_ID,
         online: true,
         ultimoAcesso: serverTimestamp(),
       }).catch(() => {});
@@ -692,7 +734,7 @@ export function useEscala(user) {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [user, perfilAtual, isMasterAdmin, areaAtualId]);
+  }, [user, perfilEfetivo, isMasterAdmin, areaAtualId]);
 
   useEffect(() => {
     const atualizarAtivos = () => {
@@ -905,8 +947,8 @@ export function useEscala(user) {
         doc(db, 'usuarios_autorizados', emailNorm),
         {
           email: emailNorm,
-          nome: perfilAtual?.nome || user.displayName || emailNorm,
-          cargo: perfilAtual?.cargo || 'Gestor Master',
+          nome: perfilEfetivo?.nome || user.displayName || emailNorm,
+          cargo: perfilEfetivo?.cargo || 'Gestor Master',
           fotoUrl: fotoLimpa,
           role: 'admin',
           areaId: 'todas',
@@ -995,7 +1037,7 @@ export function useEscala(user) {
       }
     });
 
-  // --- PERFIS DE ACESSO, EDIÇÃO & PROMOÇÃO VISUALIZADOR <-> GESTÃO (EXCLUSIVO MASTER) ---
+  // --- PERFIS DE ACESSO, EDIÇÃO & PROMOÇÃO VISUALIZADOR <-> GESTÃO ---
 
   const salvarPerfilVisualizador = (dados) =>
     executarComTratamento(async () => {
@@ -1427,6 +1469,7 @@ export function useEscala(user) {
       const turnoValido = turnosValidosArea.has(membro.turno) ? membro.turno : primeiroTurnoId;
       const escalaValida = ESCALAS_VALIDAS.has(membro.escala) ? membro.escala : '4x2';
       const dataBaseValida = validarDataISO(membro.dataBase) ? membro.dataBase : '2026-12-01';
+      const cargoLimpo = String(membro.cargo || 'Analista').trim().slice(0, 80);
 
       const operacoes = [];
       const anterior = equipe.find((m) => m.id === id);
@@ -1451,7 +1494,7 @@ export function useEscala(user) {
           nome: nomeLimpo,
           email: isMasterAdmin ? emailNorm : emailAnterior,
           fotoUrl: fotoLimpa,
-          cargo: String(membro.cargo || 'Analista').trim().slice(0, 80),
+          cargo: cargoLimpo,
           turno: turnoValido,
           escala: escalaValida,
           ordem: Math.min(200, Math.max(1, Number(membro.ordem) || 1)),
@@ -1460,15 +1503,16 @@ export function useEscala(user) {
         },
       });
 
-      if (isMasterAdmin && emailNorm && !ADMIN_EMAILS_NORM.includes(emailNorm)) {
-        const existente = usuariosAutorizados.find((u) => u.email === emailNorm);
+      const emailParaSync = isMasterAdmin ? emailNorm : emailAnterior;
+      if (isMasterAdmin && emailParaSync && !ADMIN_EMAILS_NORM.includes(emailParaSync)) {
+        const existente = usuariosAutorizados.find((u) => u.email === emailParaSync);
         operacoes.push({
           tipo: 'set',
-          ref: doc(db, 'usuarios_autorizados', emailNorm),
+          ref: doc(db, 'usuarios_autorizados', emailParaSync),
           dados: {
-            email: emailNorm,
+            email: emailParaSync,
             nome: nomeLimpo,
-            cargo: String(membro.cargo || 'Analista').trim().slice(0, 80),
+            cargo: cargoLimpo,
             fotoUrl: fotoLimpa || existente?.fotoUrl || '',
             analistaId: id,
             areaId: areaAtualId,
@@ -1602,7 +1646,7 @@ export function useEscala(user) {
     isMasterAdmin,
     isDelegatedGestor,
     isAdmin,
-    perfilAtual,
+    perfilAtual: perfilEfetivo,
     areas,
     areasDisponiveisUsuario,
     areaAtualId,
