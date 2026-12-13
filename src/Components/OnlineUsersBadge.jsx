@@ -24,6 +24,13 @@ function formatarTempoAtividade(ultimoAcessoMs) {
   return `há ${min} min`;
 }
 
+function obterFallbackRole(role) {
+  if (role === 'admin') return 'Master';
+  if (role === 'gestor') return 'Gestão';
+  if (role === 'visualizador') return 'Visualizador';
+  return 'Analista';
+}
+
 export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isOnline }) {
   const [aberto, setAberto] = useState(false);
   const containerRef = useRef(null);
@@ -38,7 +45,6 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
     return () => document.removeEventListener('mousedown', fecharAoClicarFora);
   }, []);
 
-  // Garante que o próprio usuário apareça no topo da lista mesmo antes da resposta do servidor
   const listaConsolidada = React.useMemo(() => {
     const mapa = new Map();
 
@@ -46,6 +52,7 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
       mapa.set(perfilAtual.email.toLowerCase(), {
         email: perfilAtual.email.toLowerCase(),
         nome: perfilAtual.nome || perfilAtual.email,
+        cargo: perfilAtual.cargo || '',
         fotoUrl: perfilAtual.fotoUrl || '',
         role: perfilAtual.role || 'analista',
         ultimoAcessoMs: Date.now(),
@@ -60,6 +67,7 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
       mapa.set(emailNorm, {
         email: emailNorm,
         nome: u.nome || existente?.nome || emailNorm,
+        cargo: u.cargo || existente?.cargo || '',
         fotoUrl: u.fotoUrl || existente?.fotoUrl || '',
         role: u.role || existente?.role || 'analista',
         ultimoAcessoMs: u.ultimoAcessoMs || Date.now(),
@@ -86,7 +94,6 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
         title="Ver usuários logados no painel agora"
         className="flex items-center justify-between sm:justify-start gap-2.5 bg-[#060d1f] hover:bg-[#0a1633] border border-blue-800/80 hover:border-cyan-500/50 rounded-xl px-3 py-1.5 transition w-full sm:w-auto"
       >
-        {/* Indicador de status */}
         <span className="relative flex h-2.5 w-2.5 shrink-0">
           {isOnline ? (
             <>
@@ -98,7 +105,6 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
           )}
         </span>
 
-        {/* Mini-avatares empilhados */}
         <div className="flex -space-x-2 overflow-hidden shrink-0">
           {avataresPreview.map((u) => {
             const foto = sanitizarAvatar(u.fotoUrl);
@@ -121,7 +127,6 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
           })}
         </div>
 
-        {/* Texto de resumo */}
         <div className="text-left leading-tight">
           <div className="text-[11px] font-bold text-white flex items-center gap-1">
             <span>
@@ -141,7 +146,6 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
         />
       </button>
 
-      {/* Popover com a lista completa de usuários logados */}
       {aberto && (
         <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-80 max-w-[calc(100vw-24px)] bg-[#0b1736] border border-cyan-500/40 rounded-2xl shadow-2xl z-50 overflow-hidden">
           <div className="px-4 py-3 bg-[#060d1f] border-b border-blue-900/60 flex items-center justify-between">
@@ -164,7 +168,15 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
           <div className="max-h-64 overflow-y-auto divide-y divide-blue-900/40">
             {listaConsolidada.map((u) => {
               const foto = sanitizarAvatar(u.fotoUrl);
-              const isGestor = u.role === 'admin';
+              const isGestao = u.role === 'admin' || u.role === 'gestor';
+              const isVisualizador = u.role === 'visualizador';
+              const cargoExibido = u.cargo && u.cargo.trim() ? u.cargo.trim() : obterFallbackRole(u.role);
+
+              const badgeEstilo = isGestao
+                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                : isVisualizador
+                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
 
               return (
                 <div
@@ -205,15 +217,12 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0 max-w-[130px]">
                     <span
-                      className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                        isGestor
-                          ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
-                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                      }`}
+                      title={cargoExibido}
+                      className={`inline-block max-w-full truncate text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeEstilo}`}
                     >
-                      {isGestor ? 'Gestão' : 'Analista'}
+                      {cargoExibido}
                     </span>
                     <div className="text-[9px] text-blue-300/60 mt-0.5">
                       {isOnline ? formatarTempoAtividade(u.ultimoAcessoMs) : 'Offline'}

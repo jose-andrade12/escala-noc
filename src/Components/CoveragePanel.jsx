@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, Calendar } from 'lucide-react';
 import {
-  TURNOS,
+  TURNOS_PADRAO,
   STATUS_CONFIG,
   avaliarCoberturaTurno,
   obterTurnoVigenteAgora,
@@ -10,7 +10,7 @@ import HelpTip from './HelpTip';
 
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
-export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) {
+export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap, turnosArea = TURNOS_PADRAO }) {
   const [agora, setAgora] = useState(new Date());
 
   useEffect(() => {
@@ -22,7 +22,7 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
   const dataObj = new Date(ano, mes - 1, dia);
   const dataFormatada = `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano} (${DIAS_CURTOS[dataObj.getDay()]})`;
   const horaFormatada = agora.toLocaleTimeString('pt-BR');
-  const turnoVigente = obterTurnoVigenteAgora(agora);
+  const turnoVigente = obterTurnoVigenteAgora(agora, turnosArea);
 
   const pillNivel = {
     verde: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
@@ -47,7 +47,7 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
           </span>
           <HelpTip
             title="Visão Agora (Cobertura por Turno)"
-            text="Mostra em tempo real quem está ativo e quem está ausente em cada turno na data selecionada (clique em qualquer dia na grade abaixo para simular). Normal = 3 a 4 ativos; Atenção = 2 ativos; Crítico = 0 ou 1 ativo."
+            text="Mostra em tempo real quem está ativo e quem está ausente em cada turno da área selecionada. Clique em qualquer dia na grade abaixo para simular a cobertura."
           />
         </div>
 
@@ -61,9 +61,9 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap }) 
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        {TURNOS.map((turno) => {
+        {turnosArea.map((turno) => {
           const membros = equipe.filter((a) => a.turno === turno.id);
-          const cov = avaliarCoberturaTurno(turno.id, membros, dataSelecionada, excecoesMap);
+          const cov = avaliarCoberturaTurno(turno, membros, dataSelecionada, excecoesMap, turnosArea);
           const isVigente = turno.label === turnoVigente;
 
           return (

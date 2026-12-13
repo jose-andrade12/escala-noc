@@ -4,13 +4,14 @@ import {
   ChevronLeft, ChevronRight, LogOut, CalendarPlus, Users,
   Download, Upload, Trash2, RefreshCw, Search, Shield, AlertTriangle,
   Laptop, Palmtree, Activity, Database, ChevronDown, X, Camera, Lock,
-  WifiOff, Smartphone, LayoutGrid, Table as TableIcon, Share, Clock, BookOpen
+  WifiOff, Smartphone, LayoutGrid, Table as TableIcon, Share, Clock, BookOpen,
+  Plus
 } from 'lucide-react';
 import { auth } from './services/firebase';
 import { useEscala } from './hooks/useEscala';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
-  TURNOS, STATUS_CONFIG, calcularStatusDia, formatDateISO,
+  STATUS_CONFIG, calcularStatusDia, formatDateISO,
   avaliarDiaPorFiltro, calcularKPIsMes, obterFeriasNoDia, formatDateBR
 } from './utils/scheduleEngine';
 import LoginScreen from './components/LoginScreen';
@@ -19,6 +20,7 @@ import OnlineUsersBadge from './components/OnlineUsersBadge';
 import VacationsPanel from './components/VacationsPanel';
 import AnalystCalendarView from './components/AnalystCalendarView';
 import TimeBankModal from './components/TimeBankModal';
+import AreaManagerModal from './components/AreaManagerModal';
 import SelfHelpModal from './components/SelfHelpModal';
 import HelpTip from './components/HelpTip';
 import EditModal from './components/EditModal';
@@ -26,7 +28,6 @@ import TeamModal from './components/TeamModal';
 import { ChangePasswordModal, UpdatePhotoModal } from './components/ProfileModals';
 
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-const TURNOS_VALIDOS = new Set(TURNOS.map((t) => t.id));
 const STATUS_VALIDOS = new Set(Object.keys(STATUS_CONFIG));
 const SAFE_ID_REGEX = /^[a-z0-9][a-z0-9-]{0,78}[a-z0-9]$|^[a-z0-9]$/i;
 const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -93,12 +94,13 @@ function validarESanitizarBackup(dados) {
       idsEquipe.add(id);
       equipeSanitizada.push({
         id,
+        areaId: String(item.areaId || '').trim().toLowerCase(),
         nome,
         email: emailValido,
         fotoUrl: sanitizarUrlFoto(item.fotoUrl),
-        cargo: String(item.cargo || 'Analista NOC').trim().slice(0, 80),
-        turno: TURNOS_VALIDOS.has(item.turno) ? item.turno : 'manha',
-        escala: item.escala === '5x2' ? '5x2' : '4x2',
+        cargo: String(item.cargo || 'Analista').trim().slice(0, 80),
+        turno: String(item.turno || 'manha').trim(),
+        escala: String(item.escala || '4x2').trim(),
         ordem: Math.min(200, Math.max(1, Number(item.ordem) || 1)),
         dataBase: isValidCalendarDateISO(item.dataBase) ? item.dataBase : '2026-12-01',
         ativo: item.ativo !== false,
@@ -125,6 +127,7 @@ function validarESanitizarBackup(dados) {
       if (chave !== `${analistaId}_${data}`) continue;
 
       excecoesSanitizadas[chave] = {
+        areaId: String(val.areaId || '').trim().toLowerCase(),
         analistaId,
         data,
         status,
@@ -163,6 +166,7 @@ export default function App() {
 
   const [modalEdicao, setModalEdicao] = useState(null);
   const [modalEquipe, setModalEquipe] = useState(false);
+  const [modalAreas, setModalAreas] = useState(false);
   const [modalBancoHoras, setModalBancoHoras] = useState(false);
   const [modalAutoAjuda, setModalAutoAjuda] = useState(false);
   const [modalSenha, setModalSenha] = useState(false);
@@ -223,11 +227,15 @@ export default function App() {
   }, []);
 
   const {
-    usuarioAtivo, isAdmin, perfilAtual, equipe, excecoesMap, usuariosAutorizados,
+    usuarioAtivo, isMasterAdmin, isDelegatedGestor, isAdmin, perfilAtual,
+    areas, areasDisponiveisUsuario, areaAtualId, areaAtual, setAreaAtualId,
+    salvarArea, removerArea,
+    equipe, excecoesMap, usuariosAutorizados,
     usuariosOnline, bancoHorasVisivel, feriadosBanco, registrosBancoHoras,
     loading, erroAcesso, erroFirebase,
     iniciarSessaoOffline, encerrarSessao,
     ativarContaComToken, aprovarAcessoManual, alterarSenhaPropria, atualizarFotoPropria,
+    salvarPerfilVisualizador, alterarRolePerfil, removerPerfilAcesso,
     alternarVisibilidadeBancoHoras, salvarFeriadoBanco, removerFeriadoBanco,
     salvarRegistroBancoHoras, importarBancoHorasPadrao2026,
     salvarExcecao, removerExcecao, aplicarSequencia4x2APartirDe,
@@ -236,12 +244,19 @@ export default function App() {
     removerMembroEquipe, popularEquipeInicial, restaurarBackupJSON
   } = useEscala(user);
 
+  const turnosArea = areaAtual.turnos || [];
   const emailSessaoAtual = usuarioAtivo?.email?.toLowerCase() || '';
 
-  // Isolamento de sessão: fecha modais e limpa filtros ao sair ou trocar de conta
+  useEffect(() => {
+    setFiltroTurno('todos');
+    setAnalistaSelecionadoId('');
+    setBuscaAnalista('');
+  }, [areaAtualId]);
+
   useEffect(() => {
     setModalEdicao(null);
     setModalEquipe(false);
+    setModalAreas(false);
     setModalBancoHoras(false);
     setModalAutoAjuda(false);
     setModalSenha(false);
@@ -250,7 +265,6 @@ export default function App() {
     setBuscaAnalista('');
   }, [emailSessaoAtual]);
 
-  // Fecha o modal do Banco de Horas automaticamente se o gestor revogar o acesso da equipe
   useEffect(() => {
     if (!isAdmin && !bancoHorasVisivel && modalBancoHoras) {
       setModalBancoHoras(false);
@@ -260,6 +274,7 @@ export default function App() {
   const handleLogoutSeguro = async () => {
     setModalEdicao(null);
     setModalEquipe(false);
+    setModalAreas(false);
     setModalBancoHoras(false);
     setModalAutoAjuda(false);
     setModalSenha(false);
@@ -270,7 +285,9 @@ export default function App() {
   };
 
   const podeEditar = Boolean(isAdmin && user && isOnline);
+  const podeGerenciarAreas = Boolean(isMasterAdmin && user && isOnline);
   const podeAcessarBancoHoras = Boolean(isAdmin || bancoHorasVisivel);
+  const isVisualizador = perfilAtual?.role === 'visualizador';
 
   const analistaSelecionadoObj = useMemo(
     () => equipe.find((a) => a.id === analistaSelecionadoId) || null,
@@ -282,7 +299,7 @@ export default function App() {
     return Array.from({ length: total }, (_, i) => {
       const d = new Date(mesAtual.ano, mesAtual.mes, i + 1);
       const iso = formatDateISO(d);
-      const resumo = avaliarDiaPorFiltro(equipe, iso, excecoesMap, filtroTurno);
+      const resumo = avaliarDiaPorFiltro(equipe, iso, excecoesMap, filtroTurno, turnosArea);
       return {
         dia: i + 1,
         semana: DIAS_SEMANA[d.getDay()],
@@ -291,7 +308,7 @@ export default function App() {
         cobertura: resumo,
       };
     });
-  }, [mesAtual, equipe, excecoesMap, filtroTurno]);
+  }, [mesAtual, equipe, excecoesMap, filtroTurno, turnosArea]);
 
   const diasFiltrados = useMemo(() => {
     if (!apenasAlertas) return diasDoMes;
@@ -301,7 +318,10 @@ export default function App() {
     });
   }, [diasDoMes, apenasAlertas, nivelAlertaFiltro]);
 
-  const kpis = useMemo(() => calcularKPIsMes(diasDoMes, equipe, excecoesMap), [diasDoMes, equipe, excecoesMap]);
+  const kpis = useMemo(
+    () => calcularKPIsMes(diasDoMes, equipe, excecoesMap, turnosArea),
+    [diasDoMes, equipe, excecoesMap, turnosArea]
+  );
 
   const opcoesDropdownAnalistas = useMemo(() => {
     const termo = buscaAnalista.trim().toLowerCase();
@@ -313,7 +333,7 @@ export default function App() {
   }, [equipe, filtroTurno, buscaAnalista]);
 
   const gruposTurnos = useMemo(() => {
-    const turnosBase = filtroTurno === 'todos' ? TURNOS : TURNOS.filter((t) => t.id === filtroTurno);
+    const turnosBase = filtroTurno === 'todos' ? turnosArea : turnosArea.filter((t) => t.id === filtroTurno);
     return turnosBase
       .map((t) => {
         const membros = equipe.filter((a) => {
@@ -327,7 +347,7 @@ export default function App() {
         return { ...t, membros };
       })
       .filter((g) => g.membros.length > 0);
-  }, [equipe, filtroTurno, analistaSelecionadoId, buscaAnalista]);
+  }, [equipe, turnosArea, filtroTurno, analistaSelecionadoId, buscaAnalista]);
 
   const analistasVisiveis = useMemo(() => gruposTurnos.flatMap((g) => g.membros), [gruposTurnos]);
 
@@ -358,7 +378,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `escala-noc-${mesAtual.ano}-${String(mesAtual.mes + 1).padStart(2, '0')}.csv`;
+    link.download = `escala-${areaAtual.id}-${mesAtual.ano}-${String(mesAtual.mes + 1).padStart(2, '0')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -367,6 +387,7 @@ export default function App() {
     if (!podeEditar) return;
     const payload = {
       exportadoEm: new Date().toISOString(),
+      area: areaAtual,
       equipe,
       excecoes: excecoesMap,
     };
@@ -374,7 +395,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `backup-escala-noc-${formatDateISO(new Date())}.json`;
+    link.download = `backup-${areaAtual.id}-${formatDateISO(new Date())}.json`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -394,13 +415,11 @@ export default function App() {
         const bruto = JSON.parse(ev.target.result);
         const dadosValidados = validarESanitizarBackup(bruto);
         const confirmar = confirm(
-          `Deseja restaurar este backup?\n\n• ${dadosValidados.equipe.length} colaboradores\n• ${Object.keys(dadosValidados.excecoes).length} lançamentos de escala\n\nRegistros com o mesmo ID serão sobrescritos.`
+          `Deseja restaurar este backup na área "${areaAtual.nome}"?\n\n• ${dadosValidados.equipe.length} colaboradores\n• ${Object.keys(dadosValidados.excecoes).length} lançamentos de escala`
         );
         if (!confirmar) return;
         await restaurarBackupJSON(dadosValidados);
-        alert(
-          `Backup restaurado com sucesso! (${dadosValidados.equipe.length} colaboradores e ${Object.keys(dadosValidados.excecoes).length} registros)`
-        );
+        alert('Backup restaurado com sucesso!');
       } catch (err) {
         alert(`Falha ao importar backup: ${err.message || 'Arquivo JSON inválido.'}`);
       }
@@ -443,7 +462,7 @@ export default function App() {
     <div className="min-h-screen bg-[#060d1f] text-slate-100 p-2.5 sm:p-4 md:p-5 pb-10">
       {/* Barra Superior Responsiva */}
       <header className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-5 bg-[#0b1736] border border-blue-900/60 rounded-2xl p-3.5 sm:px-4 sm:py-3 shadow-lg">
-        {/* Linha 1: Logo + Botões rápidos (Mobile) */}
+        {/* Linha 1: Identidade + Seletor de Área */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center shrink-0">
@@ -451,8 +470,39 @@ export default function App() {
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h1 className="text-sm sm:text-lg font-bold text-white">Gestão de Escala 4×2</h1>
-                <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">NOC 24×7</span>
+                <h1 className="text-sm sm:text-lg font-bold text-white">Gestão de Escalas</h1>
+
+                {areasDisponiveisUsuario.length > 1 || podeGerenciarAreas ? (
+                  <div className="inline-flex items-center gap-1">
+                    <select
+                      value={areaAtualId}
+                      onChange={(e) => setAreaAtualId(e.target.value)}
+                      title="Alternar Área / Operação"
+                      className="text-[11px] font-bold bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-0.5 rounded-full cursor-pointer focus:outline-none"
+                    >
+                      {areasDisponiveisUsuario.map((a) => (
+                        <option key={a.id} value={a.id} className="bg-[#0b1736] text-white">
+                          {a.nome}
+                        </option>
+                      ))}
+                    </select>
+                    {podeGerenciarAreas && (
+                      <button
+                        type="button"
+                        onClick={() => setModalAreas(true)}
+                        title="Criar ou gerenciar Áreas / Operações"
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold bg-[#060d1f] hover:bg-blue-950 border border-blue-700 text-cyan-300 px-2 py-0.5 rounded-full transition"
+                      >
+                        <Plus className="w-3 h-3" /> Áreas
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">
+                    {areaAtual.nome}
+                  </span>
+                )}
+
                 {!sessaoOnlineAtiva && (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 border border-amber-400/50 text-amber-300 px-2 py-0.5 rounded-full">
                     <WifiOff className="w-3 h-3" /> Offline
@@ -460,13 +510,17 @@ export default function App() {
                 )}
               </div>
               <p className="text-[11px] text-blue-200/70">
-                Monitoramento •{' '}
+                {areaAtual.subtitulo} •{' '}
                 <strong className={podeEditar ? 'text-cyan-300' : 'text-emerald-300'}>
-                  {podeEditar
-                    ? 'Visão Gestão (Edição)'
+                  {isMasterAdmin && podeEditar
+                    ? 'Visão Master (Edição Total)'
+                    : isDelegatedGestor && podeEditar
+                    ? 'Gestão Delegada (Edição)'
                     : isAdmin
                     ? 'Visão Gestão (Consulta Offline)'
-                    : 'Visão Analista (Leitura)'}
+                    : isVisualizador
+                    ? 'Perfil Visualizador (Somente Leitura)'
+                    : 'Visão Analista (Somente Leitura)'}
                 </strong>
               </p>
             </div>
@@ -531,7 +585,14 @@ export default function App() {
               </button>
 
               <div className="leading-tight min-w-0">
-                <div className="text-xs font-bold text-white truncate">{perfilAtual.nome}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-white truncate">{perfilAtual.nome}</span>
+                  {perfilAtual.cargo && (
+                    <span className="shrink-0 text-[10px] font-semibold bg-blue-900/80 border border-blue-700/70 text-cyan-200 px-1.5 py-0.2 rounded">
+                      {perfilAtual.cargo}
+                    </span>
+                  )}
+                </div>
                 <div className="text-[11px] text-blue-300/75 truncate">{perfilAtual.email}</div>
               </div>
             </div>
@@ -620,7 +681,7 @@ export default function App() {
 
               <button
                 onClick={() => {
-                  if (confirm(`Limpar todas as alterações manuais de ${nomeMes}/${mesAtual.ano} e voltar ao ciclo automático 4x2?`)) {
+                  if (confirm(`Limpar todas as alterações manuais de ${nomeMes}/${mesAtual.ano} em "${areaAtual.nome}"?`)) {
                     limparExcecoesMes(mesAtual.ano, mesAtual.mes);
                   }
                 }}
@@ -685,13 +746,19 @@ export default function App() {
       )}
 
       {/* Visão Agora */}
-      <CoveragePanel dataSelecionada={dataInspecao} equipe={equipe} excecoesMap={excecoesMap} />
+      <CoveragePanel
+        dataSelecionada={dataInspecao}
+        equipe={equipe}
+        excecoesMap={excecoesMap}
+        turnosArea={turnosArea}
+      />
 
       {/* Painel de Férias */}
       <VacationsPanel
         equipe={equipe}
         excecoesMap={excecoesMap}
         dataReferencia={dataInspecao}
+        turnosArea={turnosArea}
         onSelectAnalista={selecionarAnalistaParaCalendario}
       />
 
@@ -700,10 +767,10 @@ export default function App() {
         <div className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-4 flex items-center justify-between">
           <div>
             <div className="flex items-center gap-1.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Dias c/ Alerta (24×7)</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Dias c/ Alerta</p>
               <HelpTip
-                title="Dias com Alerta (24×7)"
-                text="Total de dias no mês em que pelo menos um turno operacional (Manhã, Tarde ou Noite) fica com cobertura reduzida. Atenção = 2 analistas ativos; Crítico = 0 ou 1 analista ativo."
+                title="Dias com Alerta de Cobertura"
+                text="Total de dias no mês em que pelo menos um turno fica abaixo da cobertura mínima configurada para a área."
               />
             </div>
             <div className="flex items-baseline gap-2 mt-1">
@@ -725,7 +792,7 @@ export default function App() {
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Presencial vs. Home</p>
                 <HelpTip
                   title="Presencial vs. Home Office"
-                  text="Percentual de jornadas ativas realizadas em Home Office em comparação às jornadas presenciais (Trabalhando/Presencial) ao longo de todo o mês selecionado."
+                  text="Percentual de jornadas ativas realizadas em Home Office em comparação às jornadas presenciais ao longo do mês."
                 />
               </div>
               <div className="flex items-baseline gap-2 mt-1">
@@ -748,7 +815,7 @@ export default function App() {
               <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Férias & Compensações</p>
               <HelpTip
                 title="Férias & Compensações"
-                text="Soma de dias-colaborador marcados como Férias ou Compensando dentro do mês exibido. Para ver datas de saída e retorno, consulte o painel Programação & Controle de Férias acima."
+                text="Soma de dias-colaborador marcados como Férias ou Compensando dentro do mês exibido."
               />
             </div>
             <div className="flex items-baseline gap-2 mt-1">
@@ -769,12 +836,12 @@ export default function App() {
               <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">Média Ativos / Turno</p>
               <HelpTip
                 title="Média de Ativos por Turno"
-                text="Média diária de analistas trabalhando (Presencial + Home) por turno operacional (Manhã, Tarde e Noite) durante o mês selecionado."
+                text="Média diária de colaboradores trabalhando por turno durante o mês selecionado."
               />
             </div>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-xl sm:text-2xl font-bold text-white">{kpis.mediaAtivos}</span>
-              <span className="text-xs text-emerald-400 font-medium">analistas/dia</span>
+              <span className="text-xs text-emerald-400 font-medium">ativos/dia</span>
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
@@ -783,17 +850,24 @@ export default function App() {
         </div>
       </section>
 
-      {/* Barra de Filtros, Botão Banco de Horas, Combobox de Analista e Legenda */}
+      {/* Barra de Filtros Dinâmicos por Turno da Área, Banco de Horas e Busca */}
       <section className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-3.5 mb-4 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'todos', label: 'Todos' },
-              { id: 'manha', label: 'Manhã (06h-15h)' },
-              { id: 'tarde', label: 'Tarde (14h-23h)' },
-              { id: 'noite', label: 'Noite (22h-07h)' },
-              { id: 'comercial', label: 'Comercial (08h-17h)' },
-            ].map((t) => (
+            <button
+              onClick={() => {
+                setFiltroTurno('todos');
+                setAnalistaSelecionadoId('');
+              }}
+              className={`px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium transition ${
+                filtroTurno === 'todos'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-[#0f2046] text-blue-200 hover:bg-blue-900/70'
+              }`}
+            >
+              Todos
+            </button>
+            {turnosArea.map((t) => (
               <button
                 key={t.id}
                 onClick={() => {
@@ -809,10 +883,6 @@ export default function App() {
                 {t.label}
               </button>
             ))}
-            <HelpTip
-              title="Filtros, Banco de Horas e Calendário Individual"
-              text="Filtre a grade por turno, abra o controle de Banco de Horas da equipe, selecione ou digite o nome de um colaborador para abrir o Calendário Mensal Individual dele, ou marque 'Apenas dias c/ alerta'."
-            />
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -825,10 +895,7 @@ export default function App() {
                 <Clock className="w-3.5 h-3.5 text-cyan-300" />
                 <span>Banco de Horas</span>
                 {isAdmin && !bancoHorasVisivel && (
-                  <span
-                    title="Oculto para os analistas"
-                    className="text-[9px] uppercase bg-amber-500/25 border border-amber-400/40 text-amber-200 px-1.5 py-0.2 rounded"
-                  >
+                  <span className="text-[9px] uppercase bg-amber-500/25 border border-amber-400/40 text-amber-200 px-1.5 py-0.2 rounded">
                     Oculto
                   </span>
                 )}
@@ -840,7 +907,7 @@ export default function App() {
                 <Search className="w-3.5 h-3.5 text-blue-300/70 absolute left-3 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Selecionar ou digitar analista..."
+                  placeholder="Selecionar ou digitar colaborador..."
                   value={buscaAnalista}
                   onFocus={() => setDropdownAberto(true)}
                   onChange={(e) => {
@@ -857,7 +924,6 @@ export default function App() {
                       setBuscaAnalista('');
                       setAnalistaSelecionadoId('');
                     }}
-                    title="Limpar filtro de analista"
                     className="absolute right-7 text-blue-300/70 hover:text-white"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -885,12 +951,12 @@ export default function App() {
                       !analistaSelecionadoId && !buscaAnalista ? 'text-cyan-300 font-semibold' : 'text-blue-100'
                     }`}
                   >
-                    <span>Todos os analistas</span>
+                    <span>Todos os colaboradores</span>
                     <span className="text-[10px] text-blue-300/60">{equipe.length}</span>
                   </button>
 
                   {opcoesDropdownAnalistas.length === 0 ? (
-                    <div className="px-3 py-2 text-blue-300/60 italic">Nenhum analista encontrado</div>
+                    <div className="px-3 py-2 text-blue-300/60 italic">Nenhum colaborador encontrado</div>
                   ) : (
                     opcoesDropdownAnalistas.map((a) => (
                       <button
@@ -902,7 +968,7 @@ export default function App() {
                         }`}
                       >
                         <span className="truncate">{a.nome}</span>
-                        <span className="text-[10px] uppercase text-blue-300/70 ml-2">{a.turno}</span>
+                        <span className="text-[10px] uppercase text-blue-300/70 ml-2">{a.escala}</span>
                       </button>
                     ))
                   )}
@@ -929,7 +995,7 @@ export default function App() {
                     className="bg-[#0b1736] border border-blue-800 rounded-lg px-2 py-0.5 text-[11px] text-cyan-200"
                   >
                     <option value="todos_alertas">Atenção + Crítico</option>
-                    <option value="critico">Somente Crítico (0-1)</option>
+                    <option value="critico">Somente Crítico</option>
                   </select>
                   <span className="text-[11px] font-mono bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">
                     {diasFiltrados.length}/{diasDoMes.length}
@@ -940,7 +1006,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Legenda de Status + Seletor de Modo de Visualização */}
+        {/* Legenda de Status */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-900/60 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
             {Object.entries(STATUS_CONFIG).map(([nome, cfg]) => (
@@ -952,9 +1018,9 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-blue-200/75">
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-400" /> 3-4 ativos</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> 2 ativos</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-400" /> 0-1 ativo</span>
+            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Normal</span>
+            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> Atenção</span>
+            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-400" /> Crítico</span>
 
             <div className="flex items-center bg-[#060d1f] border border-blue-800/80 rounded-lg p-0.5 md:hidden">
               <button
@@ -980,13 +1046,14 @@ export default function App() {
         </div>
       </section>
 
-      {/* Calendário Mensal Individual quando um colaborador é selecionado */}
+      {/* Calendário Mensal Individual */}
       {analistaSelecionadoObj && (
         <AnalystCalendarView
           analista={analistaSelecionadoObj}
           mesAtual={mesAtual}
           excecoesMap={excecoesMap}
           dataInspecao={dataInspecao}
+          turnosArea={turnosArea}
           isAdmin={podeEditar}
           onSelectDate={setDataInspecao}
           onEditCell={setModalEdicao}
@@ -997,63 +1064,200 @@ export default function App() {
         />
       )}
 
-      {/* Visualização Mobile em Cartões Diários */}
-      <div className={`${modoGrade === 'tabela' ? 'hidden' : 'block md:hidden'} space-y-2.5`}>
-        {diasFiltrados.length === 0 ? (
-          <div className="bg-[#0b1736]/80 border border-blue-900/60 rounded-2xl p-6 text-center text-xs text-blue-200/70">
-            Nenhum dia encontrado com o filtro selecionado.
-          </div>
-        ) : (
-          diasFiltrados.map((d) => {
-            const selecionado = d.iso === dataInspecao;
-            const dotCobertura =
-              d.cobertura.nivel === 'verde'
-                ? 'bg-emerald-400'
-                : d.cobertura.nivel === 'amarelo'
-                ? 'bg-amber-400'
-                : 'bg-rose-400';
+      {/* Estado vazio para nova área recém-criada */}
+      {equipe.length === 0 && !loading ? (
+        <div className="bg-[#0b1736]/80 border border-blue-900/60 rounded-2xl p-8 text-center space-y-3">
+          <h3 className="text-base font-bold text-white">
+            Nenhum colaborador cadastrado na área &ldquo;{areaAtual.nome}&rdquo;
+          </h3>
+          <p className="text-xs text-blue-200/75 max-w-md mx-auto">
+            Clique em <strong>Equipe</strong> no topo para cadastrar os colaboradores desta área com suas respectivas escalas (4×2, 5×2, 6×1, 12×36, etc.).
+          </p>
+          {podeEditar && (
+            <button
+              type="button"
+              onClick={() => setModalEquipe(true)}
+              className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl"
+            >
+              <Users className="w-4 h-4" /> Cadastrar Equipe Agora
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Visualização Mobile em Cartões Diários */}
+          <div className={`${modoGrade === 'tabela' ? 'hidden' : 'block md:hidden'} space-y-2.5`}>
+            {diasFiltrados.map((d) => {
+              const selecionado = d.iso === dataInspecao;
+              const dotCobertura =
+                d.cobertura.nivel === 'verde'
+                  ? 'bg-emerald-400'
+                  : d.cobertura.nivel === 'amarelo'
+                  ? 'bg-amber-400'
+                  : 'bg-rose-400';
 
-            return (
-              <div
-                key={d.iso}
-                className={`rounded-2xl border p-3 transition ${
-                  selecionado
-                    ? 'bg-[#10224d] border-cyan-400/70'
-                    : d.fimDeSemana
-                    ? 'bg-[#08132e] border-blue-900/60'
-                    : 'bg-[#0b1736]/80 border-blue-900/60'
-                }`}
-              >
+              return (
                 <div
-                  onClick={() => setDataInspecao(d.iso)}
-                  className="flex items-center justify-between pb-2 mb-2.5 border-b border-blue-900/50 cursor-pointer"
+                  key={d.iso}
+                  className={`rounded-2xl border p-3 transition ${
+                    selecionado
+                      ? 'bg-[#10224d] border-cyan-400/70'
+                      : d.fimDeSemana
+                      ? 'bg-[#08132e] border-blue-900/60'
+                      : 'bg-[#0b1736]/80 border-blue-900/60'
+                  }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-white">
-                      Dia {String(d.dia).padStart(2, '0')}
-                    </span>
-                    <span className={`text-xs font-semibold ${d.fimDeSemana ? 'text-amber-400' : 'text-blue-300/70'}`}>
-                      ({d.semana})
+                  <div
+                    onClick={() => setDataInspecao(d.iso)}
+                    className="flex items-center justify-between pb-2 mb-2.5 border-b border-blue-900/50 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-white">
+                        Dia {String(d.dia).padStart(2, '0')}
+                      </span>
+                      <span className={`text-xs font-semibold ${d.fimDeSemana ? 'text-amber-400' : 'text-blue-300/70'}`}>
+                        ({d.semana})
+                      </span>
+                    </div>
+
+                    <span className="inline-flex items-center gap-1.5 bg-[#060d1f] border border-blue-800/70 px-2.5 py-0.5 rounded-full font-mono text-[11px] text-blue-100">
+                      <span className={`w-2 h-2 rounded-full ${dotCobertura}`} />
+                      Cobertura: {d.cobertura.menorAtivos}/{d.cobertura.totalTurnoMenor}
                     </span>
                   </div>
 
-                  <span className="inline-flex items-center gap-1.5 bg-[#060d1f] border border-blue-800/70 px-2.5 py-0.5 rounded-full font-mono text-[11px] text-blue-100">
-                    <span className={`w-2 h-2 rounded-full ${dotCobertura}`} />
-                    Cobertura: {d.cobertura.menorAtivos}/{d.cobertura.totalTurnoMenor}
-                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {analistasVisiveis.map((a) => {
+                      const info = calcularStatusDia(a, d.iso, excecoesMap);
+                      const cfg = STATUS_CONFIG[info.status] || STATUS_CONFIG.Trabalhando;
+                      return (
+                        <button
+                          type="button"
+                          key={a.id}
+                          onClick={() =>
+                            podeEditar
+                              ? setModalEdicao({
+                                  modo: 'unico',
+                                  analista: a,
+                                  data: d.iso,
+                                  statusAtual: info.status,
+                                  obsAtual: info.obs,
+                                  manual: info.manual,
+                                })
+                              : selecionarAnalistaParaCalendario(a)
+                          }
+                          className="flex items-center justify-between gap-1.5 bg-[#060d1f] border border-blue-900/60 rounded-xl px-2.5 py-1.5 text-left"
+                        >
+                          <span className="text-[11px] font-medium text-white truncate">
+                            {a.nome.split(' ')[0]}
+                          </span>
+                          <span className={`shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-semibold ${cfg.badge}`}>
+                            {info.status}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+              );
+            })}
+          </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
-                  {analistasVisiveis.map((a) => {
-                    const info = calcularStatusDia(a, d.iso, excecoesMap);
-                    const cfg = STATUS_CONFIG[info.status] || STATUS_CONFIG.Trabalhando;
-                    return (
-                      <button
-                        type="button"
-                        key={a.id}
-                        onClick={() =>
-                          podeEditar
-                            ? setModalEdicao({
+          {/* Grade Mensal Completa */}
+          <div className={`${modoGrade === 'tabela' ? 'block' : 'hidden md:block'} overflow-x-auto rounded-2xl border border-blue-900/60 bg-[#0b1736]/80 shadow-xl`}>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-blue-900/60">
+                  <th rowSpan={2} className="sticky left-0 z-20 bg-[#071128] px-3 py-3 text-left text-[11px] font-bold text-blue-300/80 min-w-[85px] border-r border-blue-900/60">
+                    <div className="flex items-center gap-1">
+                      <span>DIA / SEM</span>
+                      <HelpTip
+                        title="Grade Mensal de Escala"
+                        text="Exibe a projeção automática da escala de cada colaborador (4×2, 5×2, 6×1, 12×36, 5×1, 6×2 ou 4×4). Pontos brancos indicam ajustes manuais."
+                      />
+                    </div>
+                  </th>
+                  <th rowSpan={2} className="bg-[#071128] px-2.5 py-3 text-center text-[11px] font-bold text-blue-300/80 min-w-[72px] border-r border-blue-900/60">
+                    COBERT.
+                  </th>
+                  {gruposTurnos.map((g) => (
+                    <th
+                      key={g.id}
+                      colSpan={g.membros.length}
+                      className={`px-3 py-2 text-center text-[11px] font-bold tracking-wider border-r border-blue-900/60 ${g.corHeader}`}
+                    >
+                      {g.header}
+                    </th>
+                  ))}
+                </tr>
+
+                <tr className="bg-[#071128] border-b border-blue-900/60">
+                  {analistasVisiveis.map((a) => (
+                    <th
+                      key={a.id}
+                      onClick={() => selecionarAnalistaParaCalendario(a)}
+                      title="Clique para abrir o calendário mensal deste colaborador"
+                      className="px-2 py-2.5 text-center border-r border-blue-900/50 min-w-[115px] cursor-pointer hover:bg-blue-900/40 transition"
+                    >
+                      <div className="font-bold text-white truncate">{a.nome}</div>
+                      <div className="text-[10px] text-blue-300/70 font-normal">
+                        {a.escala} • {a.cargo || 'Analista'}
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-blue-900/40">
+                {diasFiltrados.map((d) => {
+                  const selecionado = d.iso === dataInspecao;
+                  const dotCobertura =
+                    d.cobertura.nivel === 'verde'
+                      ? 'bg-emerald-400'
+                      : d.cobertura.nivel === 'amarelo'
+                      ? 'bg-amber-400'
+                      : 'bg-rose-400';
+
+                  return (
+                    <tr
+                      key={d.iso}
+                      className={`${selecionado ? 'bg-blue-900/40' : d.fimDeSemana ? 'bg-[#08132e]' : 'hover:bg-[#0d1d42]/70'}`}
+                    >
+                      <td
+                        onClick={() => setDataInspecao(d.iso)}
+                        className={`sticky left-0 z-10 px-3 py-2 font-medium cursor-pointer border-r border-blue-900/60 ${
+                          selecionado ? 'bg-blue-700 text-white' : 'bg-[#071128] text-blue-100'
+                        }`}
+                      >
+                        <span className="font-bold">{String(d.dia).padStart(2, '0')}</span>{' '}
+                        <span className={d.fimDeSemana ? 'text-amber-400' : 'text-blue-300/60'}>{d.semana}</span>
+                      </td>
+
+                      <td
+                        onClick={() => setDataInspecao(d.iso)}
+                        className="px-2 py-2 text-center border-r border-blue-900/60 cursor-pointer font-mono text-[11px]"
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-blue-100">
+                          <span className={`w-2 h-2 rounded-full ${dotCobertura}`} />
+                          {d.cobertura.menorAtivos}/{d.cobertura.totalTurnoMenor}
+                        </span>
+                      </td>
+
+                      {analistasVisiveis.map((a) => {
+                        const info = calcularStatusDia(a, d.iso, excecoesMap);
+                        const cfg = STATUS_CONFIG[info.status] || STATUS_CONFIG.Trabalhando;
+                        const feriasCell =
+                          info.status === 'Férias' ? obterFeriasNoDia(a, d.iso, excecoesMap, turnosArea) : null;
+                        const tooltipTexto = feriasCell
+                          ? `Férias: saída ${formatDateBR(feriasCell.inicioISO)} • ${feriasCell.dias} dias • retorno ${formatDateBR(feriasCell.retornoISO)}`
+                          : info.obs || info.status;
+
+                        return (
+                          <td
+                            key={a.id}
+                            onClick={() =>
+                              podeEditar &&
+                              setModalEdicao({
                                 modo: 'unico',
                                 analista: a,
                                 data: d.iso,
@@ -1061,157 +1265,41 @@ export default function App() {
                                 obsAtual: info.obs,
                                 manual: info.manual,
                               })
-                            : selecionarAnalistaParaCalendario(a)
-                        }
-                        className="flex items-center justify-between gap-1.5 bg-[#060d1f] border border-blue-900/60 rounded-xl px-2.5 py-1.5 text-left"
-                      >
-                        <span className="text-[11px] font-medium text-white truncate">
-                          {a.nome.split(' ')[0]}
-                        </span>
-                        <span className={`shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-semibold ${cfg.badge}`}>
-                          {info.status}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
+                            }
+                            title={tooltipTexto}
+                            className={`px-1.5 py-1.5 text-center border-r border-blue-900/40 ${
+                              podeEditar ? 'cursor-pointer hover:brightness-125' : ''
+                            }`}
+                          >
+                            <span className={`inline-block w-full py-1 px-1.5 rounded-lg border text-[11px] font-medium relative ${cfg.badge}`}>
+                              {info.status}
+                              {info.manual && (
+                                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-white" />
+                              )}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
 
-      {/* Grade Mensal Completa */}
-      <div className={`${modoGrade === 'tabela' ? 'block' : 'hidden md:block'} overflow-x-auto rounded-2xl border border-blue-900/60 bg-[#0b1736]/80 shadow-xl`}>
-        <table className="w-full text-xs border-collapse">
-          <thead>
-            <tr className="border-b border-blue-900/60">
-              <th rowSpan={2} className="sticky left-0 z-20 bg-[#071128] px-3 py-3 text-left text-[11px] font-bold text-blue-300/80 min-w-[85px] border-r border-blue-900/60">
-                <div className="flex items-center gap-1">
-                  <span>DIA / SEM</span>
-                  <HelpTip
-                    title="Grade Mensal de Escala"
-                    text="Exibe o ciclo automático 4×2 (4 dias trabalhando, 1 Folga, 1 DSR) para toda a equipe. Pontos brancos indicam ajustes manuais. Clique no dia para inspecionar na Visão Agora, no nome do analista para abrir o calendário mensal dele, ou em qualquer célula (Gestão) para editar."
-                  />
-                </div>
-              </th>
-              <th rowSpan={2} className="bg-[#071128] px-2.5 py-3 text-center text-[11px] font-bold text-blue-300/80 min-w-[72px] border-r border-blue-900/60">
-                COBERT.
-              </th>
-              {gruposTurnos.map((g) => (
-                <th
-                  key={g.id}
-                  colSpan={g.membros.length}
-                  className={`px-3 py-2 text-center text-[11px] font-bold tracking-wider border-r border-blue-900/60 ${g.corHeader}`}
-                >
-                  {g.header}
-                </th>
-              ))}
-            </tr>
-
-            <tr className="bg-[#071128] border-b border-blue-900/60">
-              {analistasVisiveis.map((a) => (
-                <th
-                  key={a.id}
-                  onClick={() => selecionarAnalistaParaCalendario(a)}
-                  title="Clique para abrir o calendário mensal deste colaborador"
-                  className="px-2 py-2.5 text-center border-r border-blue-900/50 min-w-[115px] cursor-pointer hover:bg-blue-900/40 transition"
-                >
-                  <div className="font-bold text-white truncate">{a.nome}</div>
-                  <div className="text-[10px] text-blue-300/70 font-normal">
-                    {a.escala} • {a.cargo || 'Analista NOC'}
-                  </div>
-                </th>
-              ))}
-            </tr>
-          </thead>
-
-          <tbody className="divide-y divide-blue-900/40">
-            {diasFiltrados.length === 0 ? (
-              <tr>
-                <td colSpan={analistasVisiveis.length + 2} className="py-8 text-center text-blue-200/70">
-                  Nenhum dia encontrado com o filtro de alerta selecionado neste turno.
-                </td>
-              </tr>
-            ) : (
-              diasFiltrados.map((d) => {
-                const selecionado = d.iso === dataInspecao;
-                const dotCobertura =
-                  d.cobertura.nivel === 'verde'
-                    ? 'bg-emerald-400'
-                    : d.cobertura.nivel === 'amarelo'
-                    ? 'bg-amber-400'
-                    : 'bg-rose-400';
-
-                return (
-                  <tr
-                    key={d.iso}
-                    className={`${selecionado ? 'bg-blue-900/40' : d.fimDeSemana ? 'bg-[#08132e]' : 'hover:bg-[#0d1d42]/70'}`}
-                  >
-                    <td
-                      onClick={() => setDataInspecao(d.iso)}
-                      className={`sticky left-0 z-10 px-3 py-2 font-medium cursor-pointer border-r border-blue-900/60 ${
-                        selecionado ? 'bg-blue-700 text-white' : 'bg-[#071128] text-blue-100'
-                      }`}
-                    >
-                      <span className="font-bold">{String(d.dia).padStart(2, '0')}</span>{' '}
-                      <span className={d.fimDeSemana ? 'text-amber-400' : 'text-blue-300/60'}>{d.semana}</span>
-                    </td>
-
-                    <td
-                      onClick={() => setDataInspecao(d.iso)}
-                      className="px-2 py-2 text-center border-r border-blue-900/60 cursor-pointer font-mono text-[11px]"
-                    >
-                      <span className="inline-flex items-center gap-1.5 text-blue-100">
-                        <span className={`w-2 h-2 rounded-full ${dotCobertura}`} />
-                        {d.cobertura.menorAtivos}/{d.cobertura.totalTurnoMenor}
-                      </span>
-                    </td>
-
-                    {analistasVisiveis.map((a) => {
-                      const info = calcularStatusDia(a, d.iso, excecoesMap);
-                      const cfg = STATUS_CONFIG[info.status] || STATUS_CONFIG.Trabalhando;
-                      const feriasCell =
-                        info.status === 'Férias' ? obterFeriasNoDia(a, d.iso, excecoesMap) : null;
-                      const tooltipTexto = feriasCell
-                        ? `Férias: saída ${formatDateBR(feriasCell.inicioISO)} • ${feriasCell.dias} dias • retorno ${formatDateBR(feriasCell.retornoISO)}`
-                        : info.obs || info.status;
-
-                      return (
-                        <td
-                          key={a.id}
-                          onClick={() =>
-                            podeEditar &&
-                            setModalEdicao({
-                              modo: 'unico',
-                              analista: a,
-                              data: d.iso,
-                              statusAtual: info.status,
-                              obsAtual: info.obs,
-                              manual: info.manual,
-                            })
-                          }
-                          title={tooltipTexto}
-                          className={`px-1.5 py-1.5 text-center border-r border-blue-900/40 ${
-                            podeEditar ? 'cursor-pointer hover:brightness-125' : ''
-                          }`}
-                        >
-                          <span className={`inline-block w-full py-1 px-1.5 rounded-lg border text-[11px] font-medium relative ${cfg.badge}`}>
-                            {info.status}
-                            {info.manual && (
-                              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-white" />
-                            )}
-                          </span>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+      {/* Modal Gerenciar Áreas (Exclusivo Master) */}
+      {podeGerenciarAreas && modalAreas && (
+        <AreaManagerModal
+          areas={areas}
+          areaAtualId={areaAtualId}
+          onSelectArea={setAreaAtualId}
+          onSaveArea={salvarArea}
+          onDeleteArea={removerArea}
+          onClose={() => setModalAreas(false)}
+        />
+      )}
 
       {/* Central de Autoajuda Global */}
       {modalAutoAjuda && (
@@ -1239,7 +1327,7 @@ export default function App() {
         />
       )}
 
-      {/* Modal de Instruções para Instalar no iPhone / iPad (iOS Safari) */}
+      {/* Modal de Instruções para Instalar no iPhone / iPad */}
       {mostrarAjudaIOS && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
           <div className="bg-[#0b1736] border border-cyan-500/50 rounded-2xl w-full max-w-sm p-5 shadow-2xl">
@@ -1288,10 +1376,16 @@ export default function App() {
 
       {podeEditar && modalEquipe && (
         <TeamModal
+          isMasterAdmin={Boolean(isMasterAdmin && user && isOnline)}
           equipe={equipe}
-          usuariosAutorizados={podeEditar ? usuariosAutorizados : []}
+          usuariosAutorizados={isMasterAdmin ? usuariosAutorizados : []}
+          areaAtual={areaAtual}
+          areas={areas}
           onClose={() => setModalEquipe(false)}
           onSaveMember={salvarMembroEquipe}
+          onSaveViewer={salvarPerfilVisualizador}
+          onChangeUserRole={alterarRolePerfil}
+          onDeleteViewer={removerPerfilAcesso}
           onReorderMembers={reordenarAnalistas}
           onDeleteMember={removerMembroEquipe}
           onToggleBlock={alternarBloqueioAcesso}

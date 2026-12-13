@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Calendar, X, Palmtree, Clock } from 'lucide-react';
 import {
-  TURNOS,
+  TURNOS_PADRAO,
   STATUS_CONFIG,
   calcularStatusDia,
   formatDateISO,
@@ -31,17 +31,44 @@ const LABEL_CURTA_MOBILE = {
   'Em Processo': 'Proc',
 };
 
+function sanitizarUrlFoto(url) {
+  if (!url || typeof url !== 'string') return '';
+  const limpa = url.trim();
+  if (
+    limpa.length <= 160000 &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,[a-zA-Z0-9+/=]+$/i.test(limpa)
+  ) {
+    return limpa;
+  }
+  try {
+    const parsed = new URL(limpa);
+    if (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      limpa.length <= 500
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 export default function AnalystCalendarView({
   analista,
   mesAtual,
   excecoesMap,
   dataInspecao,
+  turnosArea = TURNOS_PADRAO,
   isAdmin,
   onSelectDate,
   onEditCell,
   onClose,
 }) {
-  const turnoObj = TURNOS.find((t) => t.id === analista.turno);
+  const turnoObj = turnosArea.find((t) => t.id === analista.turno);
+  const fotoSegura = sanitizarUrlFoto(analista.fotoUrl);
   const nomeMes = new Date(mesAtual.ano, mesAtual.mes, 1).toLocaleDateString('pt-BR', {
     month: 'long',
     year: 'numeric',
@@ -79,22 +106,23 @@ export default function AnalystCalendarView({
     }
 
     const prefixoMes = `${mesAtual.ano}-${String(mesAtual.mes + 1).padStart(2, '0')}`;
-    const blocos = extrairBlocosFeriasAnalista(analista, excecoesMap).filter(
+    const blocos = extrairBlocosFeriasAnalista(analista, excecoesMap, turnosArea).filter(
       (b) => b.inicioISO.startsWith(prefixoMes) || b.fimISO.startsWith(prefixoMes)
     );
 
     return { celulasCalendario: celulas, resumoStatus: contagem, feriasDoMes: blocos };
-  }, [analista, mesAtual, excecoesMap]);
+  }, [analista, mesAtual, excecoesMap, turnosArea]);
 
   return (
     <section className="bg-[#0b1736] border border-cyan-500/50 rounded-2xl p-3 sm:p-5 mb-5 shadow-2xl">
       {/* Cabeçalho do Colaborador */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-blue-900/60">
         <div className="flex items-center gap-3 min-w-0">
-          {analista.fotoUrl ? (
+          {fotoSegura ? (
             <img
-              src={analista.fotoUrl}
+              src={fotoSegura}
               alt={analista.nome}
+              referrerPolicy="no-referrer"
               className="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border-2 border-cyan-400 shrink-0"
             />
           ) : (
@@ -107,15 +135,15 @@ export default function AnalystCalendarView({
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <h2 className="text-sm sm:text-lg font-bold text-white truncate">{analista.nome}</h2>
               <span className="text-[10px] sm:text-[11px] bg-blue-600/30 border border-blue-400/40 text-cyan-200 px-2 py-0.5 rounded-full font-medium">
-                {analista.cargo || 'Analista NOC'}
+                {analista.cargo || 'Analista'}
               </span>
               <HelpTip
                 title="Calendário Individual do Colaborador"
-                text="Visão mensal detalhada da escala do colaborador selecionado. Mostra o status previsto para cada dia do mês, horário do turno, observações lançadas e resumo de férias."
+                text="Visão mensal detalhada da escala do colaborador selecionado. Mostra o status previsto para cada dia do mês, horário do turno da área, observações lançadas e resumo de férias."
               />
             </div>
             <p className="text-[11px] sm:text-xs text-blue-200/80 mt-0.5">
-              {turnoObj?.label} ({turnoObj?.horario}) • Escala {analista.escala}
+              {turnoObj ? `${turnoObj.label} (${turnoObj.horario})` : analista.turno} • Escala {analista.escala}
             </p>
             <p className="text-[11px] sm:text-xs text-cyan-300 capitalize mt-0.5 flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5" /> Calendário de {nomeMes}
@@ -144,6 +172,11 @@ export default function AnalystCalendarView({
               <span key={f.id} className="bg-fuchsia-600/40 border border-fuchsia-300/50 px-2.5 py-1 rounded-lg text-[11px]">
                 Saída: <strong>{formatDateBR(f.inicioISO)}</strong> • <strong>{f.dias} dias</strong> • Retorno:{' '}
                 <strong className="text-emerald-300">{formatDateBR(f.retornoISO)}</strong>
+                {f.retornoUtilISO && f.retornoUtilISO !== f.retornoISO && (
+                  <span className="text-cyan-200 ml-1">
+                    (1º trab: <strong>{formatDateBR(f.retornoUtilISO)}</strong>)
+                  </span>
+                )}
               </span>
             ))}
           </div>
@@ -244,7 +277,7 @@ export default function AnalystCalendarView({
                   <span className="text-cyan-200" title={obs}>{obs}</span>
                 ) : cfg.ativo ? (
                   <span className="inline-flex items-center gap-0.5">
-                    <Clock className="w-2.5 h-2.5" /> {turnoObj?.horario}
+                    <Clock className="w-2.5 h-2.5" /> {turnoObj?.horario || 'Turno Ativo'}
                   </span>
                 ) : (
                   <span>Descanso / Ausência</span>

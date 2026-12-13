@@ -1,17 +1,18 @@
 import React, { useMemo } from 'react';
 import { Palmtree, CalendarCheck2, Clock, ArrowRight } from 'lucide-react';
-import { consolidarPainelFerias, formatDateBR } from '../utils/scheduleEngine';
+import { TURNOS_PADRAO, consolidarPainelFerias, formatDateBR } from '../utils/scheduleEngine';
 import HelpTip from './HelpTip';
 
 export default function VacationsPanel({
   equipe,
   excecoesMap,
   dataReferencia,
+  turnosArea = TURNOS_PADRAO,
   onSelectAnalista,
 }) {
   const { emAndamento, proximas } = useMemo(
-    () => consolidarPainelFerias(equipe, excecoesMap, dataReferencia),
-    [equipe, excecoesMap, dataReferencia]
+    () => consolidarPainelFerias(equipe, excecoesMap, dataReferencia, turnosArea),
+    [equipe, excecoesMap, dataReferencia, turnosArea]
   );
 
   return (
