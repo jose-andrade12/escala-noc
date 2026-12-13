@@ -580,7 +580,7 @@ export default function App() {
             )}
           </div>
 
-         <OnlineUsersBadge
+          <OnlineUsersBadge
             usuariosOnline={sessaoOnlineAtiva ? usuariosOnline : []}
             perfilAtual={perfilAtual}
             equipe={equipe}
@@ -607,7 +607,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Barra de Ações Principais (Transferida para abaixo do cabeçalho) */}
+      {/* Barra de Ações Principais */}
       <nav
         aria-label="Ações principais da escala"
         className="flex flex-wrap items-center justify-between gap-2 mb-5 bg-[#0b1736]/95 border border-blue-900/60 rounded-2xl px-3.5 py-2.5 shadow-md"
@@ -798,12 +798,12 @@ export default function App() {
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-xl sm:text-2xl font-bold text-white">{kpis.totalAusenciasEsp}</span>
               <span className="text-xs text-blue-200/75">
-                <strong className="text-fuchsia-300">{kpis.totalFerias} férias</strong> • {kpis.totalCompensando} comp.
+                <strong className="text-lime-300">{kpis.totalFerias} férias</strong> • {kpis.totalCompensando} comp.
               </span>
             </div>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-fuchsia-500/15 border border-fuchsia-400/40 flex items-center justify-center shrink-0">
-            <Palmtree className="w-5 h-5 text-fuchsia-300" />
+          <div className="w-10 h-10 rounded-xl bg-lime-500/15 border border-lime-500/35 flex items-center justify-center shrink-0">
+            <Palmtree className="w-5 h-5 text-lime-300" />
           </div>
         </div>
 

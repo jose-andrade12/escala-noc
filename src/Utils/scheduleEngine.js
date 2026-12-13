@@ -16,7 +16,6 @@ export const TURNOS_PADRAO = [
   { id: 'comercial', label: 'Apoio Comercial', header: 'APOIO COMERCIAL (08:00 ÀS 17:00)', horario: '08:00 às 17:00', corHeader: 'bg-[#0b2e3b] text-emerald-200 border-emerald-700/50', minNormal: 1, minAtencao: 1, operacional24x7: false },
 ];
 
-// Mantém exportação compatível com componentes existentes
 export const TURNOS = TURNOS_PADRAO;
 
 export const AREA_PADRAO_NOC = {
@@ -106,9 +105,9 @@ export const STATUS_CONFIG = {
   Trabalhando:   { badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40', dot: 'bg-emerald-400', ativo: true },
   Presencial:    { badge: 'bg-sky-500/20 text-sky-200 border-sky-400/40', dot: 'bg-sky-400', ativo: true },
   Home:          { badge: 'bg-indigo-500/25 text-indigo-200 border-indigo-400/40', dot: 'bg-indigo-400', ativo: true },
-  Folga:         { badge: 'bg-teal-500/15 text-teal-300 border-teal-500/40', dot: 'bg-teal-400', ativo: false },
-  DSR:           { badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40', dot: 'bg-cyan-400', ativo: false },
-  Férias:        { badge: 'bg-fuchsia-600 text-white border-fuchsia-300 shadow-sm shadow-fuchsia-500/50 font-bold', dot: 'bg-fuchsia-400', ativo: false, destaque: true },
+  Folga:         { badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/45', dot: 'bg-cyan-400', ativo: false },
+  DSR:           { badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/45', dot: 'bg-cyan-400', ativo: false },
+  Férias:        { badge: 'bg-lime-500/20 text-lime-300 border-lime-500/40 font-semibold', dot: 'bg-lime-400', ativo: false, destaque: true },
   Compensando:   { badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40', dot: 'bg-amber-400', ativo: false },
   'Em Processo': { badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40', dot: 'bg-orange-400', ativo: false },
 };
@@ -204,7 +203,6 @@ export function calcularStatusDia(analista, dateStr, excecoesMap = {}) {
     return { status: ciclo < 4 ? 'Trabalhando' : 'Folga', obs: '', manual: false };
   }
 
-  // Padrão 4x2
   const ciclo = ((diffDias % 6) + 6) % 6;
   if (ciclo < 4) return { status: 'Trabalhando', obs: '', manual: false };
   if (ciclo === 4) return { status: 'Folga', obs: '', manual: false };

@@ -25,13 +25,18 @@ function formatarTempoAtividade(ultimoAcessoMs) {
 }
 
 function obterFallbackRole(role) {
-  if (role === 'admin') return 'Master';
-  if (role === 'gestor') return 'Gestão';
+  if (role === 'admin') return 'Gestor Master';
+  if (role === 'gestor') return 'Gestor';
   if (role === 'visualizador') return 'Visualizador';
   return 'Analista';
 }
 
-export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isOnline }) {
+export default function OnlineUsersBadge({
+  usuariosOnline = [],
+  perfilAtual,
+  equipe = [],
+  isOnline,
+}) {
   const [aberto, setAberto] = useState(false);
   const containerRef = useRef(null);
 
@@ -47,12 +52,20 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
 
   const listaConsolidada = React.useMemo(() => {
     const mapa = new Map();
+    const cargosPorEmail = new Map();
+
+    equipe.forEach((m) => {
+      if (m.email && m.cargo) {
+        cargosPorEmail.set(String(m.email).trim().toLowerCase(), String(m.cargo).trim());
+      }
+    });
 
     if (perfilAtual?.email) {
-      mapa.set(perfilAtual.email.toLowerCase(), {
-        email: perfilAtual.email.toLowerCase(),
-        nome: perfilAtual.nome || perfilAtual.email,
-        cargo: perfilAtual.cargo || '',
+      const emailSelf = perfilAtual.email.toLowerCase();
+      mapa.set(emailSelf, {
+        email: emailSelf,
+        nome: perfilAtual.nome || emailSelf,
+        cargo: cargosPorEmail.get(emailSelf) || perfilAtual.cargo || '',
         fotoUrl: perfilAtual.fotoUrl || '',
         role: perfilAtual.role || 'analista',
         ultimoAcessoMs: Date.now(),
@@ -64,10 +77,13 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
       const emailNorm = String(u.email || '').toLowerCase();
       if (!emailNorm) return;
       const existente = mapa.get(emailNorm);
+      const cargoOficial =
+        cargosPorEmail.get(emailNorm) || u.cargo || existente?.cargo || '';
+
       mapa.set(emailNorm, {
         email: emailNorm,
         nome: u.nome || existente?.nome || emailNorm,
-        cargo: u.cargo || existente?.cargo || '',
+        cargo: cargoOficial,
         fotoUrl: u.fotoUrl || existente?.fotoUrl || '',
         role: u.role || existente?.role || 'analista',
         ultimoAcessoMs: u.ultimoAcessoMs || Date.now(),
@@ -80,7 +96,7 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
       if (b.isSelf) return 1;
       return a.nome.localeCompare(b.nome);
     });
-  }, [usuariosOnline, perfilAtual]);
+  }, [usuariosOnline, perfilAtual, equipe]);
 
   const totalLogados = listaConsolidada.length;
   const avataresPreview = listaConsolidada.slice(0, 3);
@@ -147,7 +163,7 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
       </button>
 
       {aberto && (
-        <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-80 max-w-[calc(100vw-24px)] bg-[#0b1736] border border-cyan-500/40 rounded-2xl shadow-2xl z-50 overflow-hidden">
+        <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-88 max-w-[calc(100vw-24px)] bg-[#0b1736] border border-cyan-500/40 rounded-2xl shadow-2xl z-50 overflow-hidden">
           <div className="px-4 py-3 bg-[#060d1f] border-b border-blue-900/60 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-cyan-400" />
@@ -217,7 +233,7 @@ export default function OnlineUsersBadge({ usuariosOnline = [], perfilAtual, isO
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0 max-w-[130px]">
+                  <div className="text-right shrink-0 max-w-[155px]">
                     <span
                       title={cargoExibido}
                       className={`inline-block max-w-full truncate text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeEstilo}`}

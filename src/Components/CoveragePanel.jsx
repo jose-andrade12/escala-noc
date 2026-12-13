@@ -122,14 +122,14 @@ export default function CoveragePanel({ dataSelecionada, equipe, excecoesMap, tu
                           key={a.id}
                           className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] ${
                             isFerias
-                              ? 'bg-fuchsia-600 text-white border border-fuchsia-300 font-bold shadow-xs shadow-fuchsia-500/40'
+                              ? 'bg-lime-500/20 text-lime-300 border border-lime-500/40 font-semibold'
                               : 'bg-[#0d1d42] border border-blue-900/60 text-blue-100'
                           }`}
                         >
-                          {!isFerias && <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />}
+                          <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
                           <span>
                             {a.nome.split(' ')[0]}{' '}
-                            <span className={isFerias ? 'text-fuchsia-100 font-semibold' : 'text-blue-300/75'}>
+                            <span className={isFerias ? 'text-lime-200/85' : 'text-blue-300/75'}>
                               ({a.status})
                             </span>
                           </span>

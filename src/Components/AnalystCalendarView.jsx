@@ -162,16 +162,16 @@ export default function AnalystCalendarView({
 
       {/* Faixa de Férias do Colaborador no Mês */}
       {feriasDoMes.length > 0 && (
-        <div className="mb-4 p-3 rounded-xl bg-fuchsia-950/45 border border-fuchsia-400/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-fuchsia-200 font-semibold">
-            <Palmtree className="w-4 h-4 text-fuchsia-300 shrink-0" />
+        <div className="mb-4 p-3 rounded-xl bg-lime-950/30 border border-lime-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-lime-300 font-semibold">
+            <Palmtree className="w-4 h-4 text-lime-400 shrink-0" />
             <span>Período de Férias Programado:</span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-white">
             {feriasDoMes.map((f) => (
-              <span key={f.id} className="bg-fuchsia-600/40 border border-fuchsia-300/50 px-2.5 py-1 rounded-lg text-[11px]">
+              <span key={f.id} className="bg-lime-500/15 border border-lime-500/40 px-2.5 py-1 rounded-lg text-[11px]">
                 Saída: <strong>{formatDateBR(f.inicioISO)}</strong> • <strong>{f.dias} dias</strong> • Retorno:{' '}
-                <strong className="text-emerald-300">{formatDateBR(f.retornoISO)}</strong>
+                <strong className="text-cyan-300">{formatDateBR(f.retornoISO)}</strong>
                 {f.retornoUtilISO && f.retornoUtilISO !== f.retornoISO && (
                   <span className="text-cyan-200 ml-1">
                     (1º trab: <strong>{formatDateBR(f.retornoUtilISO)}</strong>)
@@ -243,7 +243,7 @@ export default function AnalystCalendarView({
               }}
               className={`min-h-[62px] sm:min-h-[84px] rounded-lg sm:rounded-xl p-1 sm:p-2 border flex flex-col justify-between transition ${
                 isFerias
-                  ? 'bg-fuchsia-950/55 border-fuchsia-400/70'
+                  ? 'bg-lime-950/30 border-lime-500/40'
                   : 'bg-[#071128] border-blue-900/60 hover:border-blue-600'
               } ${isInspecionado ? 'ring-2 ring-cyan-400' : ''} ${isAdmin ? 'cursor-pointer' : ''}`}
             >
