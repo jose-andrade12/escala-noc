@@ -4,7 +4,7 @@ import {
   ChevronLeft, ChevronRight, LogOut, CalendarPlus, Users,
   Download, Upload, Trash2, RefreshCw, Search, Shield, AlertTriangle,
   Laptop, Palmtree, Activity, Database, ChevronDown, X, Camera, Lock,
-  WifiOff, Smartphone, LayoutGrid, Table as TableIcon, Share
+  WifiOff, Smartphone, LayoutGrid, Table as TableIcon, Share, Clock, BookOpen
 } from 'lucide-react';
 import { auth } from './services/firebase';
 import { useEscala } from './hooks/useEscala';
@@ -18,6 +18,8 @@ import CoveragePanel from './components/CoveragePanel';
 import OnlineUsersBadge from './components/OnlineUsersBadge';
 import VacationsPanel from './components/VacationsPanel';
 import AnalystCalendarView from './components/AnalystCalendarView';
+import TimeBankModal from './components/TimeBankModal';
+import SelfHelpModal from './components/SelfHelpModal';
 import HelpTip from './components/HelpTip';
 import EditModal from './components/EditModal';
 import TeamModal from './components/TeamModal';
@@ -36,7 +38,6 @@ function isValidCalendarDateISO(dateStr) {
   return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
 }
 
-// Bloqueia esquemas inseguros (javascript:, data:image/svg+xml, http:) e limites excessivos em avatares
 function sanitizarUrlFoto(url) {
   if (!url || typeof url !== 'string') return '';
   const limpa = url.trim();
@@ -62,14 +63,12 @@ function sanitizarUrlFoto(url) {
   return '';
 }
 
-// Previne CSV Formula Injection (=, +, -, @, tab, CR) e escapa aspas/quebras de linha
 function sanitizarCelulaCSV(valor) {
   const normalizado = String(valor ?? '').replace(/\r?\n/g, ' ');
   const protegido = /^[=+\-@\t\r]/.test(normalizado) ? `'${normalizado}` : normalizado;
   return `"${protegido.replace(/"/g, '""')}"`;
 }
 
-// Valida estrutura, tipos, datas reais e whitelist de campos antes de gravar backup JSON no Firestore
 function validarESanitizarBackup(dados) {
   if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
     throw new Error('Estrutura raiz do backup inválida.');
@@ -152,7 +151,6 @@ export default function App() {
   const [dataInspecao, setDataInspecao] = useState(() => formatDateISO(new Date()));
   const [filtroTurno, setFiltroTurno] = useState('todos');
 
-  // Modo de visualização da grade: 'auto' (Cartões no mobile, Tabela no desktop) | 'cards' | 'tabela'
   const [modoGrade, setModoGrade] = useState('auto');
 
   const [buscaAnalista, setBuscaAnalista] = useState('');
@@ -165,6 +163,8 @@ export default function App() {
 
   const [modalEdicao, setModalEdicao] = useState(null);
   const [modalEquipe, setModalEquipe] = useState(false);
+  const [modalBancoHoras, setModalBancoHoras] = useState(false);
+  const [modalAutoAjuda, setModalAutoAjuda] = useState(false);
   const [modalSenha, setModalSenha] = useState(false);
   const [modalFoto, setModalFoto] = useState(false);
   const [atualizando, setAtualizando] = useState(false);
@@ -177,7 +177,6 @@ export default function App() {
     setMostrarAjudaIOS,
   } = usePWAInstall();
 
-  // Monitora autenticação Firebase (pop-up e retorno de redirecionamento OAuth)
   useEffect(() => {
     let ativo = true;
 
@@ -225,9 +224,12 @@ export default function App() {
 
   const {
     usuarioAtivo, isAdmin, perfilAtual, equipe, excecoesMap, usuariosAutorizados,
-    usuariosOnline, loading, erroAcesso, erroFirebase,
+    usuariosOnline, bancoHorasVisivel, feriadosBanco, registrosBancoHoras,
+    loading, erroAcesso, erroFirebase,
     iniciarSessaoOffline, encerrarSessao,
     ativarContaComToken, aprovarAcessoManual, alterarSenhaPropria, atualizarFotoPropria,
+    alternarVisibilidadeBancoHoras, salvarFeriadoBanco, removerFeriadoBanco,
+    salvarRegistroBancoHoras, importarBancoHorasPadrao2026,
     salvarExcecao, removerExcecao, aplicarSequencia4x2APartirDe,
     lancarPeriodo, limparExcecoesMes, salvarMembroEquipe,
     reordenarAnalistas, alternarBloqueioAcesso, regenerarTokenAcesso,
@@ -236,19 +238,30 @@ export default function App() {
 
   const emailSessaoAtual = usuarioAtivo?.email?.toLowerCase() || '';
 
-  // Isolamento de sessão: limpa modais e filtros em memória ao sair ou trocar de conta
+  // Isolamento de sessão: fecha modais e limpa filtros ao sair ou trocar de conta
   useEffect(() => {
     setModalEdicao(null);
     setModalEquipe(false);
+    setModalBancoHoras(false);
+    setModalAutoAjuda(false);
     setModalSenha(false);
     setModalFoto(false);
     setAnalistaSelecionadoId('');
     setBuscaAnalista('');
   }, [emailSessaoAtual]);
 
+  // Fecha o modal do Banco de Horas automaticamente se o gestor revogar o acesso da equipe
+  useEffect(() => {
+    if (!isAdmin && !bancoHorasVisivel && modalBancoHoras) {
+      setModalBancoHoras(false);
+    }
+  }, [isAdmin, bancoHorasVisivel, modalBancoHoras]);
+
   const handleLogoutSeguro = async () => {
     setModalEdicao(null);
     setModalEquipe(false);
+    setModalBancoHoras(false);
+    setModalAutoAjuda(false);
     setModalSenha(false);
     setModalFoto(false);
     setAnalistaSelecionadoId('');
@@ -256,8 +269,8 @@ export default function App() {
     await encerrarSessao();
   };
 
-  // Escrita restrita a gestor com sessão online validada no Firebase Auth
   const podeEditar = Boolean(isAdmin && user && isOnline);
+  const podeAcessarBancoHoras = Boolean(isAdmin || bancoHorasVisivel);
 
   const analistaSelecionadoObj = useMemo(
     () => equipe.find((a) => a.id === analistaSelecionadoId) || null,
@@ -430,7 +443,7 @@ export default function App() {
     <div className="min-h-screen bg-[#060d1f] text-slate-100 p-2.5 sm:p-4 md:p-5 pb-10">
       {/* Barra Superior Responsiva */}
       <header className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-5 bg-[#0b1736] border border-blue-900/60 rounded-2xl p-3.5 sm:px-4 sm:py-3 shadow-lg">
-        {/* Linha 1: Logo + Perfil + Sair (no mobile) */}
+        {/* Linha 1: Logo + Botões rápidos (Mobile) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center shrink-0">
@@ -459,13 +472,20 @@ export default function App() {
             </div>
           </div>
 
-          {/* Botão Sair rápido no mobile */}
-          <div className="flex items-center gap-2 xl:hidden">
+          <div className="flex items-center gap-1.5 xl:hidden">
+            <button
+              type="button"
+              onClick={() => setModalAutoAjuda(true)}
+              className="flex items-center gap-1 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-cyan-200 font-semibold text-xs px-2.5 py-2 rounded-xl transition"
+            >
+              <BookOpen className="w-3.5 h-3.5" /> Autoajuda
+            </button>
+
             {podeInstalar && (
               <button
                 type="button"
                 onClick={instalarApp}
-                className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs px-2.5 py-2 rounded-xl transition"
+                className="flex items-center gap-1 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs px-2.5 py-2 rounded-xl transition"
               >
                 <Smartphone className="w-3.5 h-3.5" /> Instalar
               </button>
@@ -482,7 +502,6 @@ export default function App() {
 
         {/* Card de Perfil + Seletor de Mês + Quem Está Logado */}
         <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-2.5">
-          {/* Card de Perfil */}
           <div className="flex items-center justify-between sm:justify-start gap-2.5 bg-[#060d1f] border border-blue-800/70 rounded-xl px-3 py-1.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -529,7 +548,6 @@ export default function App() {
             )}
           </div>
 
-          {/* Seletor de Mês e Ano */}
           <div className="flex items-center justify-between sm:justify-center gap-1.5 bg-[#060d1f] border border-blue-900/70 rounded-xl px-2 py-1">
             <button
               onClick={() => setMesAtual((m) => (m.mes === 0 ? { ano: m.ano - 1, mes: 11 } : { ...m, mes: m.mes - 1 }))}
@@ -548,7 +566,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Indicador em Tempo Real: Quem está logado agora */}
           <OnlineUsersBadge
             usuariosOnline={sessaoOnlineAtiva ? usuariosOnline : []}
             perfilAtual={perfilAtual}
@@ -558,6 +575,14 @@ export default function App() {
 
         {/* Botões de Ação */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setModalAutoAjuda(true)}
+            className="hidden xl:flex items-center gap-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-cyan-200 font-semibold text-xs px-3 py-2 rounded-xl transition"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-cyan-300" /> Autoajuda
+          </button>
+
           {podeInstalar && (
             <button
               type="button"
@@ -758,7 +783,7 @@ export default function App() {
         </div>
       </section>
 
-      {/* Barra de Filtros, Combobox de Analista e Legenda */}
+      {/* Barra de Filtros, Botão Banco de Horas, Combobox de Analista e Legenda */}
       <section className="bg-[#0b1736]/90 border border-blue-900/60 rounded-2xl p-3.5 mb-4 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -785,14 +810,32 @@ export default function App() {
               </button>
             ))}
             <HelpTip
-              title="Filtros, Busca e Calendário Individual"
-              text="Filtre a grade por turno, selecione ou digite o nome de um colaborador para abrir o Calendário Mensal Individual dele, ou marque 'Apenas dias c/ alerta' para isolar dias com baixa cobertura."
+              title="Filtros, Banco de Horas e Calendário Individual"
+              text="Filtre a grade por turno, abra o controle de Banco de Horas da equipe, selecione ou digite o nome de um colaborador para abrir o Calendário Mensal Individual dele, ou marque 'Apenas dias c/ alerta'."
             />
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            {/* Menu Suspenso Digitável (Combobox) para Analista */}
-            <div ref={dropdownRef} className="relative w-full sm:w-[260px]">
+            {podeAcessarBancoHoras && (
+              <button
+                type="button"
+                onClick={() => setModalBancoHoras(true)}
+                className="flex items-center justify-center gap-2 bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-400/50 text-cyan-200 hover:text-white font-semibold text-xs px-3.5 py-2 sm:py-1.5 rounded-xl transition"
+              >
+                <Clock className="w-3.5 h-3.5 text-cyan-300" />
+                <span>Banco de Horas</span>
+                {isAdmin && !bancoHorasVisivel && (
+                  <span
+                    title="Oculto para os analistas"
+                    className="text-[9px] uppercase bg-amber-500/25 border border-amber-400/40 text-amber-200 px-1.5 py-0.2 rounded"
+                  >
+                    Oculto
+                  </span>
+                )}
+              </button>
+            )}
+
+            <div ref={dropdownRef} className="relative w-full sm:w-[250px]">
               <div className="relative flex items-center">
                 <Search className="w-3.5 h-3.5 text-blue-300/70 absolute left-3 pointer-events-none" />
                 <input
@@ -867,7 +910,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Filtro Apenas dias c/ alerta */}
             <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 bg-[#060d1f] border border-blue-800/80 rounded-xl px-3 py-2 sm:py-1.5">
               <label className="flex items-center gap-2 text-xs text-blue-100 cursor-pointer select-none">
                 <input
@@ -914,7 +956,6 @@ export default function App() {
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> 2 ativos</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-400" /> 0-1 ativo</span>
 
-            {/* Alternador de visualização para Mobile/Tablet */}
             <div className="flex items-center bg-[#060d1f] border border-blue-800/80 rounded-lg p-0.5 md:hidden">
               <button
                 type="button"
@@ -1040,7 +1081,7 @@ export default function App() {
         )}
       </div>
 
-      {/* Grade Mensal Completa (Desktop e Tablet, ou Mobile quando alternado para Tabela) */}
+      {/* Grade Mensal Completa */}
       <div className={`${modoGrade === 'tabela' ? 'block' : 'hidden md:block'} overflow-x-auto rounded-2xl border border-blue-900/60 bg-[#0b1736]/80 shadow-xl`}>
         <table className="w-full text-xs border-collapse">
           <thead>
@@ -1171,6 +1212,32 @@ export default function App() {
           </tbody>
         </table>
       </div>
+
+      {/* Central de Autoajuda Global */}
+      {modalAutoAjuda && (
+        <SelfHelpModal
+          isAdmin={isAdmin}
+          podeAcessarBancoHoras={podeAcessarBancoHoras}
+          onClose={() => setModalAutoAjuda(false)}
+        />
+      )}
+
+      {/* Modal de Banco de Horas */}
+      {podeAcessarBancoHoras && modalBancoHoras && (
+        <TimeBankModal
+          equipe={equipe}
+          feriadosBanco={feriadosBanco}
+          registrosBancoHoras={registrosBancoHoras}
+          bancoHorasVisivel={bancoHorasVisivel}
+          podeEditar={podeEditar}
+          onClose={() => setModalBancoHoras(false)}
+          onToggleVisibilidade={alternarVisibilidadeBancoHoras}
+          onSaveFeriado={salvarFeriadoBanco}
+          onDeleteFeriado={removerFeriadoBanco}
+          onSaveRegistro={salvarRegistroBancoHoras}
+          onImportar2026={importarBancoHorasPadrao2026}
+        />
+      )}
 
       {/* Modal de Instruções para Instalar no iPhone / iPad (iOS Safari) */}
       {mostrarAjudaIOS && (
