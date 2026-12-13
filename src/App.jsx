@@ -460,102 +460,73 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#060d1f] text-slate-100 p-2.5 sm:p-4 md:p-5 pb-10">
-      {/* Barra Superior Responsiva */}
-      <header className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-5 bg-[#0b1736] border border-blue-900/60 rounded-2xl p-3.5 sm:px-4 sm:py-3 shadow-lg">
-        {/* Linha 1: Identidade + Seletor de Área */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center shrink-0">
-              <Shield className="w-5 h-5 text-blue-400" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h1 className="text-sm sm:text-lg font-bold text-white">Gestão de Escalas</h1>
-
-                {areasDisponiveisUsuario.length > 1 || podeGerenciarAreas ? (
-                  <div className="inline-flex items-center gap-1">
-                    <select
-                      value={areaAtualId}
-                      onChange={(e) => setAreaAtualId(e.target.value)}
-                      title="Alternar Área / Operação"
-                      className="text-[11px] font-bold bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-0.5 rounded-full cursor-pointer focus:outline-none"
-                    >
-                      {areasDisponiveisUsuario.map((a) => (
-                        <option key={a.id} value={a.id} className="bg-[#0b1736] text-white">
-                          {a.nome}
-                        </option>
-                      ))}
-                    </select>
-                    {podeGerenciarAreas && (
-                      <button
-                        type="button"
-                        onClick={() => setModalAreas(true)}
-                        title="Criar ou gerenciar Áreas / Operações"
-                        className="inline-flex items-center gap-0.5 text-[10px] font-bold bg-[#060d1f] hover:bg-blue-950 border border-blue-700 text-cyan-300 px-2 py-0.5 rounded-full transition"
-                      >
-                        <Plus className="w-3 h-3" /> Áreas
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">
-                    {areaAtual.nome}
-                  </span>
-                )}
-
-                {!sessaoOnlineAtiva && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 border border-amber-400/50 text-amber-300 px-2 py-0.5 rounded-full">
-                    <WifiOff className="w-3 h-3" /> Offline
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-blue-200/70">
-                {areaAtual.subtitulo} •{' '}
-                <strong className={podeEditar ? 'text-cyan-300' : 'text-emerald-300'}>
-                  {isMasterAdmin && podeEditar
-                    ? 'Visão Master (Edição Total)'
-                    : isDelegatedGestor && podeEditar
-                    ? 'Gestão Delegada (Edição)'
-                    : isAdmin
-                    ? 'Visão Gestão (Consulta Offline)'
-                    : isVisualizador
-                    ? 'Perfil Visualizador (Somente Leitura)'
-                    : 'Visão Analista (Somente Leitura)'}
-                </strong>
-              </p>
-            </div>
+      {/* Cabeçalho Superior: Identidade, Perfil, Presença e Período */}
+      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3 bg-[#0b1736] border border-blue-900/60 rounded-2xl p-3.5 sm:px-4 sm:py-3 shadow-lg">
+        {/* Identidade + Seletor de Área */}
+        <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center shrink-0">
+            <Shield className="w-5 h-5 text-blue-400" />
           </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <h1 className="text-sm sm:text-lg font-bold text-white">Gestão de Escalas</h1>
 
-          <div className="flex items-center gap-1.5 xl:hidden">
-            <button
-              type="button"
-              onClick={() => setModalAutoAjuda(true)}
-              className="flex items-center gap-1 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-cyan-200 font-semibold text-xs px-2.5 py-2 rounded-xl transition"
-            >
-              <BookOpen className="w-3.5 h-3.5" /> Autoajuda
-            </button>
+              {areasDisponiveisUsuario.length > 1 || podeGerenciarAreas ? (
+                <div className="inline-flex items-center gap-1">
+                  <select
+                    value={areaAtualId}
+                    onChange={(e) => setAreaAtualId(e.target.value)}
+                    title="Alternar Área / Operação"
+                    className="text-[11px] font-bold bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-0.5 rounded-full cursor-pointer focus:outline-none"
+                  >
+                    {areasDisponiveisUsuario.map((a) => (
+                      <option key={a.id} value={a.id} className="bg-[#0b1736] text-white">
+                        {a.nome}
+                      </option>
+                    ))}
+                  </select>
+                  {podeGerenciarAreas && (
+                    <button
+                      type="button"
+                      onClick={() => setModalAreas(true)}
+                      title="Criar ou gerenciar Áreas / Operações"
+                      className="inline-flex items-center gap-0.5 text-[10px] font-bold bg-[#060d1f] hover:bg-blue-950 border border-blue-700 text-cyan-300 px-2 py-0.5 rounded-full transition"
+                    >
+                      <Plus className="w-3 h-3" /> Áreas
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">
+                  {areaAtual.nome}
+                </span>
+              )}
 
-            {podeInstalar && (
-              <button
-                type="button"
-                onClick={instalarApp}
-                className="flex items-center gap-1 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs px-2.5 py-2 rounded-xl transition"
-              >
-                <Smartphone className="w-3.5 h-3.5" /> Instalar
-              </button>
-            )}
-            <button
-              onClick={handleLogoutSeguro}
-              title="Sair"
-              className="p-2 bg-[#060d1f] hover:bg-rose-950/60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+              {!sessaoOnlineAtiva && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 border border-amber-400/50 text-amber-300 px-2 py-0.5 rounded-full">
+                  <WifiOff className="w-3 h-3" /> Offline
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-blue-200/70">
+              {areaAtual.subtitulo} •{' '}
+              <strong className={podeEditar ? 'text-cyan-300' : 'text-emerald-300'}>
+                {isMasterAdmin && podeEditar
+                  ? 'Visão Master (Edição Total)'
+                  : isDelegatedGestor && podeEditar
+                  ? 'Gestão Delegada (Edição)'
+                  : isAdmin
+                  ? 'Visão Gestão (Consulta Offline)'
+                  : isVisualizador
+                  ? 'Perfil Visualizador (Somente Leitura)'
+                  : 'Visão Analista (Somente Leitura)'}
+              </strong>
+            </p>
           </div>
         </div>
 
-        {/* Card de Perfil + Seletor de Mês + Quem Está Logado */}
-        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-2.5">
+        {/* Card de Perfil + Quem Está Logado + Seletor de Mês */}
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-end gap-2.5">
           <div className="flex items-center justify-between sm:justify-start gap-2.5 bg-[#060d1f] border border-blue-800/70 rounded-xl px-3 py-1.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -609,6 +580,12 @@ export default function App() {
             )}
           </div>
 
+          <OnlineUsersBadge
+            usuariosOnline={sessaoOnlineAtiva ? usuariosOnline : []}
+            perfilAtual={perfilAtual}
+            isOnline={sessaoOnlineAtiva}
+          />
+
           <div className="flex items-center justify-between sm:justify-center gap-1.5 bg-[#060d1f] border border-blue-900/70 rounded-xl px-2 py-1">
             <button
               onClick={() => setMesAtual((m) => (m.mes === 0 ? { ano: m.ano - 1, mes: 11 } : { ...m, mes: m.mes - 1 }))}
@@ -626,20 +603,19 @@ export default function App() {
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-
-          <OnlineUsersBadge
-            usuariosOnline={sessaoOnlineAtiva ? usuariosOnline : []}
-            perfilAtual={perfilAtual}
-            isOnline={sessaoOnlineAtiva}
-          />
         </div>
+      </header>
 
-        {/* Botões de Ação */}
+      {/* Barra de Ações Principais (Transferida para abaixo do cabeçalho) */}
+      <nav
+        aria-label="Ações principais da escala"
+        className="flex flex-wrap items-center justify-between gap-2 mb-5 bg-[#0b1736]/95 border border-blue-900/60 rounded-2xl px-3.5 py-2.5 shadow-md"
+      >
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setModalAutoAjuda(true)}
-            className="hidden xl:flex items-center gap-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-cyan-200 font-semibold text-xs px-3 py-2 rounded-xl transition"
+            className="flex items-center gap-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-cyan-200 font-semibold text-xs px-3 py-2 rounded-xl transition"
           >
             <BookOpen className="w-3.5 h-3.5 text-cyan-300" /> Autoajuda
           </button>
@@ -648,7 +624,7 @@ export default function App() {
             <button
               type="button"
               onClick={instalarApp}
-              className="hidden xl:flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs px-3 py-2 rounded-xl transition"
+              className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs px-3 py-2 rounded-xl transition"
             >
               <Smartphone className="w-3.5 h-3.5" /> Instalar App
             </button>
@@ -667,14 +643,14 @@ export default function App() {
             <>
               <button
                 onClick={() => setModalEdicao({ modo: 'lote', data: dataInspecao })}
-                className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
+                className="flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
               >
                 <CalendarPlus className="w-3.5 h-3.5" /> <span>Férias/Ausência</span>
               </button>
 
               <button
                 onClick={() => setModalEquipe(true)}
-                className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
+                className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
               >
                 <Users className="w-3.5 h-3.5" /> <span>Equipe</span>
               </button>
@@ -685,9 +661,9 @@ export default function App() {
                     limparExcecoesMes(mesAtual.ano, mesAtual.mes);
                   }
                 }}
-                className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-rose-950/70 hover:text-rose-300 hover:border-rose-700 text-blue-100 text-xs font-medium px-2.5 sm:px-3 py-2 rounded-xl border border-blue-800/70 transition"
+                className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-rose-950/70 hover:text-rose-300 hover:border-rose-700 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70 transition"
               >
-                <Trash2 className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Limpar Mês</span>
+                <Trash2 className="w-3.5 h-3.5" /> <span>Limpar Mês</span>
               </button>
             </>
           )}
@@ -695,15 +671,15 @@ export default function App() {
           <button
             onClick={handleAtualizarTela}
             title="Atualizar visão para hoje"
-            className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-2.5 sm:px-3 py-2 rounded-xl border border-blue-800/70"
+            className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${atualizando ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Atualizar</span>
+            <span>Atualizar</span>
           </button>
 
           <button
             onClick={exportarCSV}
-            className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-2.5 sm:px-3 py-2 rounded-xl border border-blue-800/70"
+            className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
           >
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
@@ -713,31 +689,31 @@ export default function App() {
               <button
                 onClick={exportarJSON}
                 title="Baixar Backup JSON"
-                className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-2.5 sm:px-3 py-2 rounded-xl border border-blue-800/70"
+                className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
               >
-                <Database className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Backup</span>
+                <Database className="w-3.5 h-3.5" /> <span>Backup</span>
               </button>
 
               <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportarJSON} className="hidden" />
               <button
                 onClick={() => fileInputRef.current?.click()}
                 title="Restaurar Backup JSON"
-                className="p-2 bg-[#0f2046] hover:bg-blue-900/70 text-blue-200 rounded-xl border border-blue-800/70"
+                className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-200 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Restaurar</span>
               </button>
             </>
           )}
-
-          <button
-            onClick={handleLogoutSeguro}
-            title="Sair"
-            className="hidden xl:flex p-2 bg-[#060d1f] hover:bg-rose-950/60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-          </button>
         </div>
-      </header>
+
+        <button
+          onClick={handleLogoutSeguro}
+          title="Sair do sistema"
+          className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-[#060d1f] hover:bg-rose-950/60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70 text-xs font-medium transition"
+        >
+          <LogOut className="w-3.5 h-3.5" /> <span>Sair</span>
+        </button>
+      </nav>
 
       {erroFirebase && (
         <div className="mb-4 p-3 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs">
@@ -1071,7 +1047,7 @@ export default function App() {
             Nenhum colaborador cadastrado na área &ldquo;{areaAtual.nome}&rdquo;
           </h3>
           <p className="text-xs text-blue-200/75 max-w-md mx-auto">
-            Clique em <strong>Equipe</strong> no topo para cadastrar os colaboradores desta área com suas respectivas escalas (4×2, 5×2, 6×1, 12×36, etc.).
+            Clique em <strong>Equipe</strong> na barra superior para cadastrar os colaboradores desta área com suas respectivas escalas (4×2, 5×2, 6×1, 12×36, etc.).
           </p>
           {podeEditar && (
             <button
