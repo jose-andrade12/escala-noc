@@ -2,20 +2,52 @@
 <html lang="pt-BR" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
     <meta name="theme-color" content="#060d1f" />
-    <meta name="description" content="Gestão de Escala 4x2 - NOC 24x7 Monitoramento e Observabilidade" />
-    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Escala NOC" />
-    <link rel="icon" type="image/png" href="/escala-noc/pwa-192x192.png" />
-    <link rel="apple-touch-icon" href="/escala-noc/pwa-192x192.png" />
-    <title>Gestão de Escala 4×2 • NOC 24×7</title>
-    <script type="module" crossorigin src="/escala-noc/assets/index-DRz8gVRm.js"></script>
-    <link rel="stylesheet" crossorigin href="/escala-noc/assets/index-Bv7hxtWQ.css">
+    <link rel="apple-touch-icon" href="./pwa-192x192.png" />
+    <title>Gestão de Escalas • NOC 24×7</title>
+
+    <script>
+      // Recuperação automática caso um deploy antigo deixe chunks em cache inválidos
+      window.addEventListener(
+        'error',
+        function (event) {
+          var target = event && event.target;
+          var isAssetError =
+            target &&
+            (target.tagName === 'SCRIPT' || target.tagName === 'LINK') &&
+            (target.src || target.href);
+
+          if (!isAssetError) return;
+
+          var flagKey = 'noc_sw_recovery_done';
+          if (sessionStorage.getItem(flagKey)) return;
+          sessionStorage.setItem(flagKey, '1');
+
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              Promise.all(
+                regs.map(function (r) {
+                  return r.unregister();
+                })
+              ).finally(function () {
+                window.location.reload();
+              });
+            });
+          } else {
+            window.location.reload();
+          }
+        },
+        true
+      );
+    </script>
+    <script type="module" crossorigin src="/escala-noc/assets/index-DPVcv9GY.js"></script>
+    <link rel="stylesheet" crossorigin href="/escala-noc/assets/index-B4zVdhUb.css">
   <link rel="manifest" href="/escala-noc/manifest.webmanifest"></head>
-  <body class="bg-[#060d1f] text-slate-100 antialiased selection:bg-blue-600 selection:text-white">
+  <body style="background-color: #060d1f; color: #f1f5f9; margin: 0;">
     <div id="root"></div>
   </body>
 </html>
