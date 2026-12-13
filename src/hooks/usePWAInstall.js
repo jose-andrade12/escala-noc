@@ -13,10 +13,10 @@ export function usePWAInstall() {
     setIsInstalled(standalone);
 
     const ua = window.navigator.userAgent.toLowerCase();
-    const iosDevice = /iphone|ipad|ipod/.test(ua);
+    const iosDevice = /iphone|ipad|ipod/.test(ua) && !window.MSStream;
     setIsIOS(iosDevice);
 
-    const handleBeforeInstall = (e) => {
+    const handleBeforeInstallPrompt = (e) => {
       e.preventDefault();
       setDeferredPrompt(e);
     };
@@ -26,11 +26,11 @@ export function usePWAInstall() {
       setDeferredPrompt(null);
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
@@ -38,22 +38,26 @@ export function usePWAInstall() {
   const podeInstalar = !isInstalled && (Boolean(deferredPrompt) || isIOS);
 
   const instalarApp = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === 'accepted') {
-        setDeferredPrompt(null);
-      }
+    if (isIOS && !deferredPrompt) {
+      setMostrarAjudaIOS(true);
       return;
     }
-    if (isIOS) {
-      setMostrarAjudaIOS(true);
+
+    if (!deferredPrompt) return;
+
+    try {
+      await deferredPrompt.prompt();
+      const choiceResult = await deferredPrompt.userChoice;
+      if (choiceResult?.outcome === 'accepted') {
+        setIsInstalled(true);
+      }
+    } finally {
+      setDeferredPrompt(null);
     }
   };
 
   return {
     podeInstalar,
-    isInstalled,
     instalarApp,
     mostrarAjudaIOS,
     setMostrarAjudaIOS,

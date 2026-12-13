@@ -10,11 +10,11 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['pwa-192x192.png', 'pwa-512x512.png'],
+      injectRegister: 'auto',
       manifest: {
-        name: 'Gestão de Escala 4×2 • NOC 24×7',
+        name: 'Gestão de Escalas • NOC 24×7',
         short_name: 'Escala NOC',
-        description: 'Painel de gestão de escalas 4×2, cobertura por turno e controle de férias do NOC 24×7.',
+        description: 'Painel de gestão de escalas, cobertura por turno, férias e banco de horas.',
         theme_color: '#060d1f',
         background_color: '#060d1f',
         display: 'standalone',
@@ -41,7 +41,8 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        navigateFallback: '/escala-noc/index.html',
+        navigateFallback: 'index.html',
+        navigateFallbackDenylist: [/^\/__/, /\/[^/?]+\.[^/]+$/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
