@@ -37,8 +37,8 @@ import {
 
 const OFFLINE_ADMIN_STORAGE_KEY = 'noc_escala_offline_admin_v1';
 const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const PRESENCE_HEARTBEAT_MS = 45 * 1000;
-const PRESENCE_TIMEOUT_MS = 2 * 60 * 1000;
+const PRESENCE_HEARTBEAT_MS = 30 * 1000;
+const PRESENCE_TIMEOUT_MS = 10 * 60 * 1000; // 10 min para tolerar abas em segundo plano no NOC
 const MAX_PERIODO_DIAS = 366;
 const BATCH_CHUNK_SIZE = 450;
 
@@ -179,7 +179,6 @@ export function useEscala(user) {
   const isDelegatedGestor = Boolean(!isMasterAdmin && perfilAtual?.role === 'gestor');
   const isAdmin = Boolean(isMasterAdmin || isDelegatedGestor);
 
-  // Garante que o cargo do usuário logado sempre reflita o cargo oficial da tabela 'equipe'
   const perfilEfetivo = useMemo(() => {
     if (!perfilAtual) return null;
     if (isMasterAdmin) return perfilAtual;
@@ -255,7 +254,6 @@ export function useEscala(user) {
     setRegistrosBancoBrutos({});
   };
 
-  // Normaliza documentos legados sem 'areaId' e sincroniza cargos da 'equipe' para 'usuarios_autorizados'
   useEffect(() => {
     if (!isMasterAdmin || !user || !navigator.onLine || backfillExecutadoRef.current) return;
     backfillExecutadoRef.current = true;
@@ -528,36 +526,34 @@ export function useEscala(user) {
     };
     assinarExcecoes(!acessoGlobal && areaRestrita !== AREA_PADRAO_ID);
 
-    let unsubPresenca = () => {};
-    const assinarPresenca = (usarFiltroEstrito) => {
-      unsubPresenca();
-      unsubPresenca = onSnapshot(
-        montarQueryColecao('presenca_online', usarFiltroEstrito),
-        (snap) => {
-          const lista = snap.docs.map((d) => {
-            const data = d.data();
-            const ts = data.ultimoAcesso?.toMillis ? data.ultimoAcesso.toMillis() : Date.now();
-            return {
-              email: d.id,
-              nome: data.nome || d.id,
-              cargo: String(data.cargo || '').trim(),
-              fotoUrl: sanitizarUrlAvatar(data.fotoUrl || ''),
-              role: data.role || 'analista',
-              areaId: data.areaId || AREA_PADRAO_ID,
-              online: data.online !== false,
-              ultimoAcessoMs: ts,
-            };
-          });
-          setPresencaBruta(lista);
-        },
-        () => {
-          if (!usarFiltroEstrito && !acessoGlobal) {
-            assinarPresenca(true);
-          }
-        }
-      );
-    };
-    assinarPresenca(!acessoGlobal && areaRestrita !== AREA_PADRAO_ID);
+    // Presença online: usa filtro por área para perfis não-globais e leitura completa para Master/Global
+    const qPresenca = acessoGlobal
+      ? collection(db, 'presenca_online')
+      : query(collection(db, 'presenca_online'), where('areaId', 'in', [areaRestrita, 'todas']));
+
+    const unsubPresenca = onSnapshot(
+      qPresenca,
+      (snap) => {
+        const lista = snap.docs.map((d) => {
+          const data = d.data();
+          const ts = data.ultimoAcesso?.toMillis ? data.ultimoAcesso.toMillis() : Date.now();
+          return {
+            email: d.id,
+            nome: data.nome || d.id,
+            cargo: String(data.cargo || '').trim(),
+            fotoUrl: sanitizarUrlAvatar(data.fotoUrl || ''),
+            role: data.role || 'analista',
+            areaId: data.areaId || AREA_PADRAO_ID,
+            online: data.online !== false,
+            ultimoAcessoMs: ts,
+          };
+        });
+        setPresencaBruta(lista);
+      },
+      (err) => {
+        console.warn('Falha ao ler presença online:', err.message);
+      }
+    );
 
     return () => {
       unsubAreas();
@@ -691,7 +687,7 @@ export function useEscala(user) {
     return mapa;
   }, [registrosBancoBrutos, areaAtualId]);
 
-  // Heartbeat de presença online enviando o cargo sincronizado com a 'equipe'
+  // Heartbeat de presença online (atualiza ao abrir, focar aba e a cada 30s)
   useEffect(() => {
     if (!user || !perfilEfetivo) return;
 
@@ -699,7 +695,7 @@ export function useEscala(user) {
     const refPresenca = doc(db, 'presenca_online', emailNorm);
 
     const registrarPresenca = () => {
-      if (!navigator.onLine) return;
+      if (!navigator.onLine || !auth.currentUser) return;
       const roleAtual = isMasterAdmin ? 'admin' : perfilEfetivo.role || 'analista';
       setDoc(refPresenca, {
         email: emailNorm,
@@ -710,7 +706,9 @@ export function useEscala(user) {
         areaId: isMasterAdmin ? areaAtualId : perfilEfetivo.areaId || AREA_PADRAO_ID,
         online: true,
         ultimoAcesso: serverTimestamp(),
-      }).catch(() => {});
+      }).catch((err) => {
+        console.warn('Falha ao registrar presença:', err.message);
+      });
     };
 
     registrarPresenca();
@@ -722,20 +720,27 @@ export function useEscala(user) {
       }
     };
 
+    const handleFocus = () => {
+      registrarPresenca();
+    };
+
     const handleBeforeUnload = () => {
       deleteDoc(refPresenca).catch(() => {});
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
       clearInterval(intervalo);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [user, perfilEfetivo, isMasterAdmin, areaAtualId]);
 
+  // Filtra usuários com sessão ativa recente
   useEffect(() => {
     const atualizarAtivos = () => {
       const agora = Date.now();
@@ -789,19 +794,31 @@ export function useEscala(user) {
   };
 
   const encerrarSessao = async () => {
-    const emailAtual = auth.currentUser?.email?.trim().toLowerCase();
-    if (emailAtual) {
-      await deleteDoc(doc(db, 'presenca_online', emailAtual)).catch(() => {});
+    const emailAtual = (auth.currentUser?.email || user?.email || offlineAdmin?.email || '')
+      .trim()
+      .toLowerCase();
+
+    // Remove presença sem bloquear o logout caso a rede demore
+    if (emailAtual && auth.currentUser && navigator.onLine) {
+      await Promise.race([
+        deleteDoc(doc(db, 'presenca_online', emailAtual)).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 600)),
+      ]);
     }
+
     setOfflineAdmin(null);
     limparEstadoMemoria();
+
     try {
       localStorage.removeItem(OFFLINE_ADMIN_STORAGE_KEY);
     } catch {
       // Ignora erro de acesso ao storage
     }
-    if (auth.currentUser) {
+
+    try {
       await signOut(auth);
+    } catch (err) {
+      console.warn('Aviso no signOut:', err);
     }
   };
 

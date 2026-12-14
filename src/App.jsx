@@ -172,6 +172,7 @@ export default function App() {
   const [modalSenha, setModalSenha] = useState(false);
   const [modalFoto, setModalFoto] = useState(false);
   const [atualizando, setAtualizando] = useState(false);
+  const [saindo, setSaindo] = useState(false);
   const fileInputRef = useRef(null);
 
   const {
@@ -272,6 +273,8 @@ export default function App() {
   }, [isAdmin, bancoHorasVisivel, modalBancoHoras]);
 
   const handleLogoutSeguro = async () => {
+    if (saindo) return;
+    setSaindo(true);
     setModalEdicao(null);
     setModalEquipe(false);
     setModalAreas(false);
@@ -281,7 +284,14 @@ export default function App() {
     setModalFoto(false);
     setAnalistaSelecionadoId('');
     setBuscaAnalista('');
-    await encerrarSessao();
+    try {
+      await encerrarSessao();
+    } catch (err) {
+      console.error('Erro ao encerrar sessão:', err);
+    } finally {
+      setUser(null);
+      setSaindo(false);
+    }
   };
 
   const podeEditar = Boolean(isAdmin && user && isOnline);
@@ -584,11 +594,15 @@ export default function App() {
             usuariosOnline={sessaoOnlineAtiva ? usuariosOnline : []}
             perfilAtual={perfilAtual}
             equipe={equipe}
+            usuariosAutorizados={isMasterAdmin ? usuariosAutorizados : []}
+            areas={areas}
+            isMasterAdmin={isMasterAdmin}
             isOnline={sessaoOnlineAtiva}
           />
 
           <div className="flex items-center justify-between sm:justify-center gap-1.5 bg-[#060d1f] border border-blue-900/70 rounded-xl px-2 py-1">
             <button
+              type="button"
               onClick={() => setMesAtual((m) => (m.mes === 0 ? { ano: m.ano - 1, mes: 11 } : { ...m, mes: m.mes - 1 }))}
               className="p-1.5 rounded-lg hover:bg-blue-950 text-blue-200"
             >
@@ -598,6 +612,7 @@ export default function App() {
               {nomeMes} {mesAtual.ano}
             </span>
             <button
+              type="button"
               onClick={() => setMesAtual((m) => (m.mes === 11 ? { ano: m.ano + 1, mes: 0 } : { ...m, mes: m.mes + 1 }))}
               className="p-1.5 rounded-lg hover:bg-blue-950 text-blue-200"
             >
@@ -633,6 +648,7 @@ export default function App() {
 
           {podeEditar && equipe.length === 0 && !loading && (
             <button
+              type="button"
               onClick={popularEquipeInicial}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
             >
@@ -643,6 +659,7 @@ export default function App() {
           {podeEditar && (
             <>
               <button
+                type="button"
                 onClick={() => setModalEdicao({ modo: 'lote', data: dataInspecao })}
                 className="flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
               >
@@ -650,6 +667,7 @@ export default function App() {
               </button>
 
               <button
+                type="button"
                 onClick={() => setModalEquipe(true)}
                 className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
               >
@@ -657,6 +675,7 @@ export default function App() {
               </button>
 
               <button
+                type="button"
                 onClick={() => {
                   if (confirm(`Limpar todas as alterações manuais de ${nomeMes}/${mesAtual.ano} em "${areaAtual.nome}"?`)) {
                     limparExcecoesMes(mesAtual.ano, mesAtual.mes);
@@ -670,6 +689,7 @@ export default function App() {
           )}
 
           <button
+            type="button"
             onClick={handleAtualizarTela}
             title="Atualizar visão para hoje"
             className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
@@ -679,6 +699,7 @@ export default function App() {
           </button>
 
           <button
+            type="button"
             onClick={exportarCSV}
             className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
           >
@@ -688,6 +709,7 @@ export default function App() {
           {podeEditar && (
             <>
               <button
+                type="button"
                 onClick={exportarJSON}
                 title="Baixar Backup JSON"
                 className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
@@ -697,6 +719,7 @@ export default function App() {
 
               <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportarJSON} className="hidden" />
               <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="Restaurar Backup JSON"
                 className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-blue-900/70 text-blue-200 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70"
@@ -708,11 +731,13 @@ export default function App() {
         </div>
 
         <button
+          type="button"
+          disabled={saindo}
           onClick={handleLogoutSeguro}
           title="Sair do sistema"
-          className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-[#060d1f] hover:bg-rose-950/60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70 text-xs font-medium transition"
+          className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-[#060d1f] hover:bg-rose-950/60 disabled:opacity-60 text-blue-300 hover:text-rose-300 rounded-xl border border-blue-900/70 text-xs font-medium transition cursor-pointer"
         >
-          <LogOut className="w-3.5 h-3.5" /> <span>Sair</span>
+          <LogOut className="w-3.5 h-3.5" /> <span>{saindo ? 'Saindo...' : 'Sair'}</span>
         </button>
       </nav>
 
@@ -832,6 +857,7 @@ export default function App() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
+              type="button"
               onClick={() => {
                 setFiltroTurno('todos');
                 setAnalistaSelecionadoId('');
@@ -846,6 +872,7 @@ export default function App() {
             </button>
             {turnosArea.map((t) => (
               <button
+                type="button"
                 key={t.id}
                 onClick={() => {
                   setFiltroTurno(t.id);
