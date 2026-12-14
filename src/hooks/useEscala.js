@@ -38,9 +38,9 @@ import {
 const OFFLINE_ADMIN_STORAGE_KEY = 'noc_escala_offline_admin_v1';
 const SCHEMA_MIGRATED_KEY = 'noc_schema_migrated_v2';
 const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const PRESENCE_HEARTBEAT_MS = 3 * 60 * 1000; // 3 min (economiza ~85% da cota diária do Firestore)
-const PRESENCE_THROTTLE_MS = 90 * 1000; // Intervalo mínimo entre gravações de presença ao trocar abas
-const PRESENCE_TIMEOUT_MS = 12 * 60 * 1000;
+const PRESENCE_HEARTBEAT_MS = 10 * 60 * 1000; // 10 min (preserva cota diária em telas 24x7)
+const PRESENCE_THROTTLE_MS = 5 * 60 * 1000;   // Intervalo mínimo de 5 min ao alternar abas
+const PRESENCE_TIMEOUT_MS = 25 * 60 * 1000;   // Mantém status ativo por até 25 min
 const MAX_PERIODO_DIAS = 366;
 const BATCH_CHUNK_SIZE = 450;
 
@@ -219,7 +219,6 @@ export function useEscala(user) {
     return perfilAtual;
   }, [perfilAtual, equipeBruta, isMasterAdmin]);
 
-  // Mantém referência atualizada sem reiniciar timers/listeners
   useEffect(() => {
     perfilRef.current = perfilEfetivo;
   }, [perfilEfetivo]);
@@ -285,7 +284,6 @@ export function useEscala(user) {
     setRegistrosBancoBrutos({});
   };
 
-  // Migração única de documentos legados sem 'areaId' (evita varredura repetida a cada F5)
   useEffect(() => {
     if (!isMasterAdmin || !user || !navigator.onLine || backfillExecutadoRef.current) return;
     backfillExecutadoRef.current = true;
@@ -495,7 +493,6 @@ export function useEscala(user) {
     return () => unsubUser();
   }, [user, offlineAdmin, isMasterAdmin]);
 
-  // Dependências primitivas estáveis para não re-assinar coleções desnecessariamente
   const perfilEmailKey = perfilAtual?.email || '';
   const perfilRoleKey = perfilAtual?.role || '';
   const perfilAreaKey = perfilAtual?.areaId || '';
@@ -523,7 +520,6 @@ export function useEscala(user) {
       setAreasCustomizadas([]);
     }
 
-    // Consultas diretas compatíveis com a análise estática de regras do Firestore
     const qEquipe = acessoGlobal
       ? collection(db, 'equipe')
       : query(collection(db, 'equipe'), where('areaId', '==', areaRestrita));
@@ -563,7 +559,6 @@ export function useEscala(user) {
       }
     );
 
-    // Presença em tempo real (compatível com allow read: if isMasterAdmin() || isAuthorizedUser())
     let primeiraCargaPresenca = true;
     const unsubPresenca = onSnapshot(
       collection(db, 'presenca_online'),
@@ -721,7 +716,7 @@ export function useEscala(user) {
     return mapa;
   }, [registrosBancoBrutos, areaAtualId]);
 
-  // Heartbeat de presença com trava anti-flood para preservar a cota do Firestore
+  // Heartbeat de presença otimizado para 24x7 (envia apenas com aba ativa e respeita throttle)
   useEffect(() => {
     if (!user || !perfilEmailKey) return;
 
@@ -754,7 +749,11 @@ export function useEscala(user) {
     };
 
     registrarPresenca(true);
-    const intervalo = setInterval(() => registrarPresenca(true), PRESENCE_HEARTBEAT_MS);
+    const intervalo = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        registrarPresenca(true);
+      }
+    }, PRESENCE_HEARTBEAT_MS);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
