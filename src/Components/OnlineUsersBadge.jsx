@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Users, ChevronDown, WifiOff } from 'lucide-react';
+import { Users, ChevronDown, WifiOff, AlertTriangle } from 'lucide-react';
 
 function sanitizarAvatar(url) {
   if (!url || typeof url !== 'string') return '';
@@ -35,6 +35,10 @@ export default function OnlineUsersBadge({
   usuariosOnline = [],
   perfilAtual,
   equipe = [],
+  usuariosAutorizados = [],
+  areas = [],
+  isMasterAdmin = false,
+  erroPresenca = '',
   isOnline,
 }) {
   const [aberto, setAberto] = useState(false);
@@ -53,6 +57,13 @@ export default function OnlineUsersBadge({
   const listaConsolidada = React.useMemo(() => {
     const mapa = new Map();
     const cargosPorEmail = new Map();
+    const areasNomes = new Map(areas.map((a) => [a.id, a.nome]));
+
+    usuariosAutorizados.forEach((u) => {
+      if (u.email && u.cargo) {
+        cargosPorEmail.set(String(u.email).trim().toLowerCase(), String(u.cargo).trim());
+      }
+    });
 
     equipe.forEach((m) => {
       if (m.email && m.cargo) {
@@ -68,6 +79,7 @@ export default function OnlineUsersBadge({
         cargo: cargosPorEmail.get(emailSelf) || perfilAtual.cargo || '',
         fotoUrl: perfilAtual.fotoUrl || '',
         role: perfilAtual.role || 'analista',
+        areaNome: '',
         ultimoAcessoMs: Date.now(),
         isSelf: true,
       });
@@ -79,6 +91,8 @@ export default function OnlineUsersBadge({
       const existente = mapa.get(emailNorm);
       const cargoOficial =
         cargosPorEmail.get(emailNorm) || u.cargo || existente?.cargo || '';
+      const areaNome =
+        u.areaId && u.areaId !== 'todas' ? areasNomes.get(u.areaId) || u.areaId : '';
 
       mapa.set(emailNorm, {
         email: emailNorm,
@@ -86,6 +100,7 @@ export default function OnlineUsersBadge({
         cargo: cargoOficial,
         fotoUrl: u.fotoUrl || existente?.fotoUrl || '',
         role: u.role || existente?.role || 'analista',
+        areaNome,
         ultimoAcessoMs: u.ultimoAcessoMs || Date.now(),
         isSelf: existente?.isSelf || false,
       });
@@ -96,7 +111,7 @@ export default function OnlineUsersBadge({
       if (b.isSelf) return 1;
       return a.nome.localeCompare(b.nome);
     });
-  }, [usuariosOnline, perfilAtual, equipe]);
+  }, [usuariosOnline, perfilAtual, equipe, usuariosAutorizados, areas]);
 
   const totalLogados = listaConsolidada.length;
   const avataresPreview = listaConsolidada.slice(0, 3);
@@ -181,6 +196,13 @@ export default function OnlineUsersBadge({
             </div>
           )}
 
+          {erroPresenca && (
+            <div className="px-3.5 py-2 bg-rose-950/70 border-b border-rose-500/40 text-[11px] text-rose-200 flex items-start gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+              <span>{erroPresenca}</span>
+            </div>
+          )}
+
           <div className="max-h-64 overflow-y-auto divide-y divide-blue-900/40">
             {listaConsolidada.map((u) => {
               const foto = sanitizarAvatar(u.fotoUrl);
@@ -233,7 +255,7 @@ export default function OnlineUsersBadge({
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0 max-w-[155px]">
+                  <div className="text-right shrink-0 max-w-[160px]">
                     <span
                       title={cargoExibido}
                       className={`inline-block max-w-full truncate text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeEstilo}`}
@@ -241,6 +263,7 @@ export default function OnlineUsersBadge({
                       {cargoExibido}
                     </span>
                     <div className="text-[9px] text-blue-300/60 mt-0.5">
+                      {isMasterAdmin && u.areaNome && !u.isSelf ? `${u.areaNome} • ` : ''}
                       {isOnline ? formatarTempoAtividade(u.ultimoAcessoMs) : 'Offline'}
                     </div>
                   </div>

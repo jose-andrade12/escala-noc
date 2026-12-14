@@ -41,6 +41,7 @@ const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PRESENCE_HEARTBEAT_MS = 10 * 60 * 1000; // 10 min (preserva cota diária em telas 24x7)
 const PRESENCE_THROTTLE_MS = 5 * 60 * 1000;   // Intervalo mínimo de 5 min ao alternar abas
 const PRESENCE_TIMEOUT_MS = 25 * 60 * 1000;   // Mantém status ativo por até 25 min
+const WRITE_TIMEOUT_MS = 7000;                // Destrava UI caso o Firestore enfileire por cota/rede
 const MAX_PERIODO_DIAS = 366;
 const BATCH_CHUNK_SIZE = 450;
 
@@ -110,6 +111,22 @@ function formatarErroFirestore(err, contexto) {
     return 'Cota diária gratuita do Firebase Firestore atingida. Novas gravações serão normalizadas após a renovação diária da cota.';
   }
   return `${contexto}: ${err?.message || 'Erro inesperado'}`;
+}
+
+function comTimeoutGravacao(promise, ms = WRITE_TIMEOUT_MS) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(
+        () =>
+          reject({
+            code: 'resource-exhausted',
+            message: 'Tempo limite excedido ao gravar no Firestore.',
+          }),
+        ms
+      )
+    ),
+  ]);
 }
 
 async function executarOperacoesEmLotes(operacoes) {
@@ -559,9 +576,14 @@ export function useEscala(user) {
       }
     );
 
+    // Consulta isolada por área alinhada com a regra estática de presenca_online
+    const qPresenca = acessoGlobal
+      ? collection(db, 'presenca_online')
+      : query(collection(db, 'presenca_online'), where('areaId', 'in', [areaRestrita, 'todas']));
+
     let primeiraCargaPresenca = true;
     const unsubPresenca = onSnapshot(
-      collection(db, 'presenca_online'),
+      qPresenca,
       (snap) => {
         setErroPresenca('');
         const agora = Date.now();
@@ -733,14 +755,20 @@ export function useEscala(user) {
 
       const atual = perfilRef.current || {};
       const roleAtual = isMasterAdmin ? 'admin' : atual.role || 'analista';
+      const nomeSeguro = String(atual.nome || emailNorm).trim().slice(0, 80) || emailNorm;
+      const areaSegura = isMasterAdmin
+        ? normalizarAreaId(areaAtualId)
+        : atual.areaId === 'todas'
+        ? 'todas'
+        : normalizarAreaId(atual.areaId);
 
       setDoc(refPresenca, {
         email: emailNorm,
-        nome: String(atual.nome || emailNorm).slice(0, 80),
-        cargo: String(atual.cargo || resolverCargoPadrao(roleAtual)).slice(0, 80),
+        nome: nomeSeguro,
+        cargo: String(atual.cargo || resolverCargoPadrao(roleAtual)).trim().slice(0, 80),
         fotoUrl: sanitizarUrlAvatar(atual.fotoUrl || ''),
         role: roleAtual,
-        areaId: isMasterAdmin ? areaAtualId : atual.areaId || AREA_PADRAO_ID,
+        areaId: areaSegura,
         online: true,
         ultimoAcesso: serverTimestamp(),
       }).catch((err) => {
@@ -813,12 +841,12 @@ export function useEscala(user) {
   const executarComTratamento = async (acao) => {
     try {
       setErroFirebase('');
-      await acao();
+      await comTimeoutGravacao(acao());
     } catch (err) {
       console.error(err);
       const msg = formatarErroFirestore(err, 'Operação bloqueada');
       setErroFirebase(msg);
-      throw err;
+      throw new Error(msg);
     }
   };
 
@@ -927,11 +955,13 @@ export function useEscala(user) {
         throw new Error('Token inválido. Verifique o código enviado pelo gestor.');
       }
 
-      await updateDoc(ref, {
-        uid: cred.user.uid,
-        tokenUsado: true,
-        ativadoEm: serverTimestamp(),
-      });
+      await comTimeoutGravacao(
+        updateDoc(ref, {
+          uid: cred.user.uid,
+          tokenUsado: true,
+          ativadoEm: serverTimestamp(),
+        })
+      );
 
       if (dados.nome) {
         await updateProfile(cred.user, { displayName: dados.nome });
@@ -956,7 +986,7 @@ export function useEscala(user) {
       });
     } catch (err) {
       if (auth.currentUser) await signOut(auth);
-      throw err;
+      throw err?.message ? new Error(formatarErroFirestore(err, 'Falha na ativação')) : err;
     } finally {
       ativandoTokenRef.current = false;
     }
@@ -999,26 +1029,34 @@ export function useEscala(user) {
       throw new Error('URL de imagem inválida. Utilize link HTTPS ou envie um arquivo PNG/JPG/WEBP.');
     }
 
-    if (isMasterAdmin) {
-      await setDoc(
-        doc(db, 'usuarios_autorizados', emailNorm),
-        {
-          email: emailNorm,
-          nome: perfilEfetivo?.nome || user.displayName || emailNorm,
-          cargo: perfilEfetivo?.cargo || 'Gestor Master',
-          fotoUrl: fotoLimpa,
-          role: 'admin',
-          areaId: 'todas',
-          bloqueado: false,
-          tokenUsado: true,
-        },
-        { merge: true }
-      );
-    } else {
-      await updateDoc(doc(db, 'usuarios_autorizados', emailNorm), {
-        fotoUrl: fotoLimpa,
-        atualizadoEm: serverTimestamp(),
-      });
+    try {
+      if (isMasterAdmin) {
+        await comTimeoutGravacao(
+          setDoc(
+            doc(db, 'usuarios_autorizados', emailNorm),
+            {
+              email: emailNorm,
+              nome: perfilEfetivo?.nome || user.displayName || emailNorm,
+              cargo: perfilEfetivo?.cargo || 'Gestor Master',
+              fotoUrl: fotoLimpa,
+              role: 'admin',
+              areaId: 'todas',
+              bloqueado: false,
+              tokenUsado: true,
+            },
+            { merge: true }
+          )
+        );
+      } else {
+        await comTimeoutGravacao(
+          updateDoc(doc(db, 'usuarios_autorizados', emailNorm), {
+            fotoUrl: fotoLimpa,
+            atualizadoEm: serverTimestamp(),
+          })
+        );
+      }
+    } catch (err) {
+      throw new Error(formatarErroFirestore(err, 'Falha ao atualizar foto'));
     }
   };
 
@@ -1201,16 +1239,12 @@ export function useEscala(user) {
     executarComTratamento(async () => {
       exigirGestorOnline();
       const docConfigId = areaAtualId === AREA_PADRAO_ID ? 'banco_horas' : `banco_horas_${areaAtualId}`;
-      await setDoc(
-        doc(db, 'config_painel', docConfigId),
-        {
-          areaId: areaAtualId,
-          visivelEquipe: Boolean(visivel),
-          atualizadoPor: user.email,
-          atualizadoEm: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      await setDoc(doc(db, 'config_painel', docConfigId), {
+        areaId: areaAtualId,
+        visivelEquipe: Boolean(visivel),
+        atualizadoPor: user.email,
+        atualizadoEm: serverTimestamp(),
+      });
     });
 
   const salvarFeriadoBanco = (feriado) =>
@@ -1416,7 +1450,7 @@ export function useEscala(user) {
       if (!validarDataISO(dataInicioISO)) throw new Error('Data de início inválida.');
 
       const membro = equipe.find((m) => m.id === analistaId);
-      const escalaAtual = membro?.escala || '4x2';
+      const escalaAtual = ESCALAS_VALIDAS.has(membro?.escala) ? membro.escala : '4x2';
 
       const operacoes = [
         {
@@ -1670,29 +1704,49 @@ export function useEscala(user) {
       exigirGestorOnline();
       const operacoes = [];
       const mapaIdsEscopados = new Map();
+      const turnosValidosArea = new Set((areaAtual.turnos || []).map((t) => t.id));
+      const primeiroTurnoId = areaAtual.turnos?.[0]?.id || 'manha';
 
       if (Array.isArray(dados.equipe)) {
         dados.equipe.forEach((m) => {
           const { id, ...resto } = m;
-          if (id && SAFE_ID_REGEX.test(id)) {
-            const idEscopado =
-              areaAtualId === AREA_PADRAO_ID || id.startsWith(`${areaAtualId}-`)
-                ? id
-                : `${areaAtualId}-${id}`;
-            mapaIdsEscopados.set(id, idEscopado);
+          const nomeLimpo = String(resto.nome || '').trim().slice(0, 80);
+          if (!id || !SAFE_ID_REGEX.test(id) || !nomeLimpo) return;
 
-            operacoes.push({
-              tipo: 'set',
-              ref: doc(db, 'equipe', idEscopado),
-              dados: { ...resto, areaId: areaAtualId },
-            });
-          }
+          const idEscopado =
+            areaAtualId === AREA_PADRAO_ID || id.startsWith(`${areaAtualId}-`)
+              ? id
+              : `${areaAtualId}-${id}`;
+          mapaIdsEscopados.set(id, idEscopado);
+
+          operacoes.push({
+            tipo: 'set',
+            ref: doc(db, 'equipe', idEscopado),
+            dados: {
+              areaId: areaAtualId,
+              nome: nomeLimpo,
+              email: String(resto.email || '').trim().toLowerCase().slice(0, 120),
+              fotoUrl: sanitizarUrlAvatar(resto.fotoUrl),
+              cargo: String(resto.cargo || 'Analista').trim().slice(0, 80),
+              turno: turnosValidosArea.has(resto.turno) ? resto.turno : primeiroTurnoId,
+              escala: ESCALAS_VALIDAS.has(resto.escala) ? resto.escala : '4x2',
+              ordem: Math.min(200, Math.max(1, Number(resto.ordem) || 1)),
+              dataBase: validarDataISO(resto.dataBase) ? resto.dataBase : '2026-12-01',
+              ativo: resto.ativo !== false,
+            },
+          });
         });
       }
 
       if (dados.excecoes && typeof dados.excecoes === 'object') {
         Object.entries(dados.excecoes).forEach(([chave, val]) => {
-          if (/^[a-z0-9-]+_\d{4}-\d{2}-\d{2}$/i.test(chave) && val?.analistaId && val?.data) {
+          if (
+            /^[a-z0-9-]+_\d{4}-\d{2}-\d{2}$/i.test(chave) &&
+            val?.analistaId &&
+            SAFE_ID_REGEX.test(val.analistaId) &&
+            validarDataISO(val.data) &&
+            STATUS_VALIDOS.has(val.status)
+          ) {
             const analistaEscopado =
               mapaIdsEscopados.get(val.analistaId) ||
               (areaAtualId === AREA_PADRAO_ID || val.analistaId.startsWith(`${areaAtualId}-`)
@@ -1703,9 +1757,11 @@ export function useEscala(user) {
               tipo: 'set',
               ref: doc(db, 'excecoes', `${analistaEscopado}_${val.data}`),
               dados: {
-                ...val,
-                analistaId: analistaEscopado,
                 areaId: areaAtualId,
+                analistaId: analistaEscopado,
+                data: val.data,
+                status: val.status,
+                obs: String(val.obs || '').trim().slice(0, 200),
               },
             });
           }

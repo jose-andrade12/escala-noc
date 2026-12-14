@@ -650,7 +650,7 @@ export default function App() {
           {podeEditar && equipe.length === 0 && !loading && (
             <button
               type="button"
-              onClick={popularEquipeInicial}
+              onClick={() => popularEquipeInicial().catch(() => {})}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
             >
               <Database className="w-3.5 h-3.5" /> Importar Padrão (14)
@@ -679,7 +679,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   if (confirm(`Limpar todas as alterações manuais de ${nomeMes}/${mesAtual.ano} em "${areaAtual.nome}"?`)) {
-                    limparExcecoesMes(mesAtual.ano, mesAtual.mes);
+                    limparExcecoesMes(mesAtual.ano, mesAtual.mes).catch(() => {});
                   }
                 }}
                 className="flex items-center justify-center gap-1.5 bg-[#0f2046] hover:bg-rose-950/70 hover:text-rose-300 hover:border-rose-700 text-blue-100 text-xs font-medium px-3 py-2 rounded-xl border border-blue-800/70 transition"
