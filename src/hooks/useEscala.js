@@ -36,9 +36,11 @@ import {
 } from '../utils/scheduleEngine';
 
 const OFFLINE_ADMIN_STORAGE_KEY = 'noc_escala_offline_admin_v1';
+const SCHEMA_MIGRATED_KEY = 'noc_schema_migrated_v2';
 const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const PRESENCE_HEARTBEAT_MS = 30 * 1000;
-const PRESENCE_TIMEOUT_MS = 10 * 60 * 1000;
+const PRESENCE_HEARTBEAT_MS = 3 * 60 * 1000; // 3 min (economiza ~85% da cota diária do Firestore)
+const PRESENCE_THROTTLE_MS = 90 * 1000; // Intervalo mínimo entre gravações de presença ao trocar abas
+const PRESENCE_TIMEOUT_MS = 12 * 60 * 1000;
 const MAX_PERIODO_DIAS = 366;
 const BATCH_CHUNK_SIZE = 450;
 
@@ -101,6 +103,13 @@ function extrairTimestampMs(valor) {
   if (typeof valor.seconds === 'number') return valor.seconds * 1000;
   if (typeof valor === 'number') return valor;
   return null;
+}
+
+function formatarErroFirestore(err, contexto) {
+  if (err?.code === 'resource-exhausted') {
+    return 'Cota diária gratuita do Firebase Firestore atingida. Novas gravações serão normalizadas após a renovação diária da cota.';
+  }
+  return `${contexto}: ${err?.message || 'Erro inesperado'}`;
 }
 
 async function executarOperacoesEmLotes(operacoes) {
@@ -173,9 +182,12 @@ export function useEscala(user) {
   const [loading, setLoading] = useState(true);
   const [erroAcesso, setErroAcesso] = useState('');
   const [erroFirebase, setErroFirebase] = useState('');
+
   const ativandoTokenRef = useRef(false);
   const backfillExecutadoRef = useRef(false);
   const vistoLocalmenteRef = useRef(new Map());
+  const ultimaGravacaoPresencaRef = useRef(0);
+  const perfilRef = useRef(null);
 
   const usuarioAtivo = user || offlineAdmin;
   const emailAtivo = usuarioAtivo?.email?.trim().toLowerCase() || '';
@@ -206,6 +218,11 @@ export function useEscala(user) {
     }
     return perfilAtual;
   }, [perfilAtual, equipeBruta, isMasterAdmin]);
+
+  // Mantém referência atualizada sem reiniciar timers/listeners
+  useEffect(() => {
+    perfilRef.current = perfilEfetivo;
+  }, [perfilEfetivo]);
 
   const areas = useMemo(() => {
     const mapa = new Map();
@@ -252,6 +269,7 @@ export function useEscala(user) {
 
   const limparEstadoMemoria = () => {
     setPerfilAtual(null);
+    perfilRef.current = null;
     setAreasCustomizadas([]);
     setAreaAtualId(AREA_PADRAO_ID);
     setEquipeBruta([]);
@@ -261,14 +279,22 @@ export function useEscala(user) {
     setUsuariosOnline([]);
     setErroPresenca('');
     vistoLocalmenteRef.current.clear();
+    ultimaGravacaoPresencaRef.current = 0;
     setBancoHorasVisivel(false);
     setFeriadosBrutos([]);
     setRegistrosBancoBrutos({});
   };
 
+  // Migração única de documentos legados sem 'areaId' (evita varredura repetida a cada F5)
   useEffect(() => {
     if (!isMasterAdmin || !user || !navigator.onLine || backfillExecutadoRef.current) return;
     backfillExecutadoRef.current = true;
+
+    try {
+      if (localStorage.getItem(SCHEMA_MIGRATED_KEY) === '1') return;
+    } catch {
+      // Continua se storage estiver indisponível
+    }
 
     const normalizarColecoesLegadas = async () => {
       try {
@@ -312,8 +338,14 @@ export function useEscala(user) {
         if (operacoes.length > 0) {
           await executarOperacoesEmLotes(operacoes);
         }
+
+        try {
+          localStorage.setItem(SCHEMA_MIGRATED_KEY, '1');
+        } catch {
+          // Ignora quota
+        }
       } catch {
-        // Ignora falha silenciosa de migração
+        // Tentará novamente em uma próxima sessão caso falhe
       }
     };
 
@@ -448,22 +480,31 @@ export function useEscala(user) {
           areaId: areaUsuario,
         });
       },
-      async () => {
+      (err) => {
         if (ativandoTokenRef.current) return;
+        if (err?.code === 'resource-exhausted') {
+          setErroFirebase(formatarErroFirestore(err, 'Limite de leitura'));
+          return;
+        }
         limparEstadoMemoria();
         setErroAcesso('Sem permissão de acesso. Solicite liberação ao gestor.');
-        await signOut(auth);
+        signOut(auth).catch(() => {});
       }
     );
 
     return () => unsubUser();
   }, [user, offlineAdmin, isMasterAdmin]);
 
-  useEffect(() => {
-    if (!usuarioAtivo || !perfilEfetivo) return;
+  // Dependências primitivas estáveis para não re-assinar coleções desnecessariamente
+  const perfilEmailKey = perfilAtual?.email || '';
+  const perfilRoleKey = perfilAtual?.role || '';
+  const perfilAreaKey = perfilAtual?.areaId || '';
 
-    const acessoGlobal = isMasterAdmin || perfilEfetivo.areaId === 'todas';
-    const areaRestrita = normalizarAreaId(perfilEfetivo.areaId);
+  useEffect(() => {
+    if (!usuarioAtivo || !perfilEmailKey) return;
+
+    const acessoGlobal = isMasterAdmin || perfilAreaKey === 'todas';
+    const areaRestrita = normalizarAreaId(perfilAreaKey);
 
     let unsubAreas = () => {};
     if (acessoGlobal) {
@@ -482,75 +523,54 @@ export function useEscala(user) {
       setAreasCustomizadas([]);
     }
 
-    const montarQueryColecao = (nomeCol, usarFiltroEstrito) => {
-      if (acessoGlobal || !usarFiltroEstrito) {
-        return collection(db, nomeCol);
+    // Consultas diretas compatíveis com a análise estática de regras do Firestore
+    const qEquipe = acessoGlobal
+      ? collection(db, 'equipe')
+      : query(collection(db, 'equipe'), where('areaId', '==', areaRestrita));
+
+    const unsubEquipe = onSnapshot(
+      qEquipe,
+      (snap) => {
+        const lista = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((a) => a.ativo !== false);
+        setEquipeBruta(lista);
+        setLoading(false);
+        setErroFirebase('');
+      },
+      (err) => {
+        setErroFirebase(formatarErroFirestore(err, 'Erro de leitura na equipe'));
+        setLoading(false);
       }
-      return query(collection(db, nomeCol), where('areaId', '==', areaRestrita));
-    };
+    );
 
-    let unsubEquipe = () => {};
-    const assinarEquipe = (usarFiltroEstrito) => {
-      unsubEquipe();
-      unsubEquipe = onSnapshot(
-        montarQueryColecao('equipe', usarFiltroEstrito),
-        (snap) => {
-          const lista = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((a) => a.ativo !== false);
-          setEquipeBruta(lista);
-          setLoading(false);
-          setErroFirebase('');
-        },
-        (err) => {
-          if (!usarFiltroEstrito && !acessoGlobal) {
-            assinarEquipe(true);
-            return;
-          }
-          setErroFirebase(`Erro de leitura na equipe: ${err.message}`);
-          setLoading(false);
-        }
-      );
-    };
-    assinarEquipe(!acessoGlobal && areaRestrita !== AREA_PADRAO_ID);
+    const qExcecoes = acessoGlobal
+      ? collection(db, 'excecoes')
+      : query(collection(db, 'excecoes'), where('areaId', '==', areaRestrita));
 
-    let unsubExcecoes = () => {};
-    const assinarExcecoes = (usarFiltroEstrito) => {
-      unsubExcecoes();
-      unsubExcecoes = onSnapshot(
-        montarQueryColecao('excecoes', usarFiltroEstrito),
-        (snap) => {
-          const mapa = {};
-          snap.docs.forEach((d) => {
-            mapa[d.id] = d.data();
-          });
-          setExcecoesBrutas(mapa);
-          setErroFirebase('');
-        },
-        (err) => {
-          if (!usarFiltroEstrito && !acessoGlobal) {
-            assinarExcecoes(true);
-            return;
-          }
-          setErroFirebase(`Erro de leitura nas exceções: ${err.message}`);
-        }
-      );
-    };
-    assinarExcecoes(!acessoGlobal && areaRestrita !== AREA_PADRAO_ID);
+    const unsubExcecoes = onSnapshot(
+      qExcecoes,
+      (snap) => {
+        const mapa = {};
+        snap.docs.forEach((d) => {
+          mapa[d.id] = d.data();
+        });
+        setExcecoesBrutas(mapa);
+        setErroFirebase('');
+      },
+      (err) => {
+        setErroFirebase(formatarErroFirestore(err, 'Erro de leitura nas exceções'));
+      }
+    );
 
-    // Assinatura em tempo real da presença online
-    const qPresenca = acessoGlobal
-      ? collection(db, 'presenca_online')
-      : query(collection(db, 'presenca_online'), where('areaId', 'in', [areaRestrita, 'todas']));
-
+    // Presença em tempo real (compatível com allow read: if isMasterAdmin() || isAuthorizedUser())
     let primeiraCargaPresenca = true;
     const unsubPresenca = onSnapshot(
-      qPresenca,
+      collection(db, 'presenca_online'),
       (snap) => {
         setErroPresenca('');
         const agora = Date.now();
 
-        // Marca o instante em que cada alteração chegou em tempo real (imune a relógio local desajustado)
         snap.docChanges().forEach((change) => {
           if (change.type === 'removed') {
             vistoLocalmenteRef.current.delete(change.doc.id);
@@ -580,7 +600,7 @@ export function useEscala(user) {
         setPresencaBruta(lista);
       },
       (err) => {
-        setErroPresenca(`Permissão de presença: ${err.message}`);
+        setErroPresenca(formatarErroFirestore(err, 'Presença'));
       }
     );
 
@@ -590,10 +610,10 @@ export function useEscala(user) {
       unsubExcecoes();
       unsubPresenca();
     };
-  }, [usuarioAtivo, perfilEfetivo, isMasterAdmin]);
+  }, [usuarioAtivo, perfilEmailKey, perfilAreaKey, isMasterAdmin]);
 
   useEffect(() => {
-    if (!usuarioAtivo || !perfilEfetivo) return;
+    if (!usuarioAtivo || !perfilEmailKey) return;
 
     const docConfigId = areaAtualId === AREA_PADRAO_ID ? 'banco_horas' : `banco_horas_${areaAtualId}`;
     const unsubConfigBanco = onSnapshot(
@@ -607,10 +627,10 @@ export function useEscala(user) {
     );
 
     return () => unsubConfigBanco();
-  }, [usuarioAtivo, perfilEfetivo, areaAtualId]);
+  }, [usuarioAtivo, perfilEmailKey, areaAtualId]);
 
   useEffect(() => {
-    if (!usuarioAtivo || !perfilEfetivo) return;
+    if (!usuarioAtivo || !perfilEmailKey) return;
 
     if (!isAdmin && !bancoHorasVisivel) {
       setFeriadosBrutos([]);
@@ -618,61 +638,46 @@ export function useEscala(user) {
       return;
     }
 
-    const acessoGlobal = isMasterAdmin || perfilEfetivo.areaId === 'todas';
-    const areaRestrita = normalizarAreaId(perfilEfetivo.areaId);
+    const acessoGlobal = isMasterAdmin || perfilAreaKey === 'todas';
+    const areaRestrita = normalizarAreaId(perfilAreaKey);
 
-    const montarQueryBanco = (nomeCol, usarFiltroEstrito) => {
-      if (acessoGlobal || !usarFiltroEstrito) return collection(db, nomeCol);
-      return query(collection(db, nomeCol), where('areaId', '==', areaRestrita));
-    };
+    const qFeriados = acessoGlobal
+      ? collection(db, 'banco_horas_feriados')
+      : query(collection(db, 'banco_horas_feriados'), where('areaId', '==', areaRestrita));
 
-    let unsubFeriados = () => {};
-    const assinarFeriados = (usarFiltroEstrito) => {
-      unsubFeriados();
-      unsubFeriados = onSnapshot(
-        montarQueryBanco('banco_horas_feriados', usarFiltroEstrito),
-        (snap) => {
-          setFeriadosBrutos(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        },
-        () => {
-          if (!usarFiltroEstrito && !acessoGlobal) {
-            assinarFeriados(true);
-            return;
-          }
-          setFeriadosBrutos([]);
-        }
-      );
-    };
-    assinarFeriados(!acessoGlobal && areaRestrita !== AREA_PADRAO_ID);
+    const unsubFeriados = onSnapshot(
+      qFeriados,
+      (snap) => {
+        setFeriadosBrutos(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      () => {
+        setFeriadosBrutos([]);
+      }
+    );
 
-    let unsubRegistros = () => {};
-    const assinarRegistros = (usarFiltroEstrito) => {
-      unsubRegistros();
-      unsubRegistros = onSnapshot(
-        montarQueryBanco('banco_horas_registros', usarFiltroEstrito),
-        (snap) => {
-          const mapa = {};
-          snap.docs.forEach((d) => {
-            mapa[d.id] = { id: d.id, ...d.data() };
-          });
-          setRegistrosBancoBrutos(mapa);
-        },
-        () => {
-          if (!usarFiltroEstrito && !acessoGlobal) {
-            assinarRegistros(true);
-            return;
-          }
-          setRegistrosBancoBrutos({});
-        }
-      );
-    };
-    assinarRegistros(!acessoGlobal && areaRestrita !== AREA_PADRAO_ID);
+    const qRegistros = acessoGlobal
+      ? collection(db, 'banco_horas_registros')
+      : query(collection(db, 'banco_horas_registros'), where('areaId', '==', areaRestrita));
+
+    const unsubRegistros = onSnapshot(
+      qRegistros,
+      (snap) => {
+        const mapa = {};
+        snap.docs.forEach((d) => {
+          mapa[d.id] = { id: d.id, ...d.data() };
+        });
+        setRegistrosBancoBrutos(mapa);
+      },
+      () => {
+        setRegistrosBancoBrutos({});
+      }
+    );
 
     return () => {
       unsubFeriados();
       unsubRegistros();
     };
-  }, [usuarioAtivo, perfilEfetivo, isAdmin, isMasterAdmin, bancoHorasVisivel]);
+  }, [usuarioAtivo, perfilEmailKey, perfilRoleKey, perfilAreaKey, isAdmin, isMasterAdmin, bancoHorasVisivel]);
 
   const equipe = useMemo(
     () =>
@@ -716,41 +721,49 @@ export function useEscala(user) {
     return mapa;
   }, [registrosBancoBrutos, areaAtualId]);
 
-  // Heartbeat de presença online
+  // Heartbeat de presença com trava anti-flood para preservar a cota do Firestore
   useEffect(() => {
-    if (!user || !perfilEfetivo) return;
+    if (!user || !perfilEmailKey) return;
 
     const emailNorm = user.email.trim().toLowerCase();
     const refPresenca = doc(db, 'presenca_online', emailNorm);
 
-    const registrarPresenca = () => {
+    const registrarPresenca = (forcar = false) => {
       if (!navigator.onLine || !auth.currentUser) return;
-      const roleAtual = isMasterAdmin ? 'admin' : perfilEfetivo.role || 'analista';
+      const agora = Date.now();
+      if (!forcar && agora - ultimaGravacaoPresencaRef.current < PRESENCE_THROTTLE_MS) {
+        return;
+      }
+      ultimaGravacaoPresencaRef.current = agora;
+
+      const atual = perfilRef.current || {};
+      const roleAtual = isMasterAdmin ? 'admin' : atual.role || 'analista';
+
       setDoc(refPresenca, {
         email: emailNorm,
-        nome: String(perfilEfetivo.nome || emailNorm).slice(0, 80),
-        cargo: String(perfilEfetivo.cargo || resolverCargoPadrao(roleAtual)).slice(0, 80),
-        fotoUrl: sanitizarUrlAvatar(perfilEfetivo.fotoUrl || ''),
+        nome: String(atual.nome || emailNorm).slice(0, 80),
+        cargo: String(atual.cargo || resolverCargoPadrao(roleAtual)).slice(0, 80),
+        fotoUrl: sanitizarUrlAvatar(atual.fotoUrl || ''),
         role: roleAtual,
-        areaId: isMasterAdmin ? areaAtualId : perfilEfetivo.areaId || AREA_PADRAO_ID,
+        areaId: isMasterAdmin ? areaAtualId : atual.areaId || AREA_PADRAO_ID,
         online: true,
         ultimoAcesso: serverTimestamp(),
       }).catch((err) => {
-        setErroPresenca(`Erro ao publicar presença: ${err.message}`);
+        setErroPresenca(formatarErroFirestore(err, 'Presença'));
       });
     };
 
-    registrarPresenca();
-    const intervalo = setInterval(registrarPresenca, PRESENCE_HEARTBEAT_MS);
+    registrarPresenca(true);
+    const intervalo = setInterval(() => registrarPresenca(true), PRESENCE_HEARTBEAT_MS);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        registrarPresenca();
+        registrarPresenca(false);
       }
     };
 
     const handleFocus = () => {
-      registrarPresenca();
+      registrarPresenca(false);
     };
 
     const handleBeforeUnload = () => {
@@ -767,24 +780,24 @@ export function useEscala(user) {
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [user, perfilEfetivo, isMasterAdmin, areaAtualId]);
+  }, [user, perfilEmailKey, isMasterAdmin, areaAtualId]);
 
-  // Filtra usuários com sessão ativa recente
+  // Filtra usuários com sessão ativa recente e isola por área
   useEffect(() => {
     const atualizarAtivos = () => {
       const agora = Date.now();
       const ativos = presencaBruta.filter((u) => {
         if (!u.online || agora - u.ultimoAcessoMs > PRESENCE_TIMEOUT_MS) return false;
-        if (isMasterAdmin) return true;
+        if (isMasterAdmin || perfilAreaKey === 'todas') return true;
         return u.areaId === 'todas' || normalizarAreaId(u.areaId) === areaAtualId;
       });
       setUsuariosOnline(ativos);
     };
 
     atualizarAtivos();
-    const timer = setInterval(atualizarAtivos, 15000);
+    const timer = setInterval(atualizarAtivos, 20000);
     return () => clearInterval(timer);
-  }, [presencaBruta, isMasterAdmin, areaAtualId]);
+  }, [presencaBruta, isMasterAdmin, perfilAreaKey, areaAtualId]);
 
   const exigirGestorOnline = () => {
     if (!user || !isAdmin || !navigator.onLine) {
@@ -804,7 +817,7 @@ export function useEscala(user) {
       await acao();
     } catch (err) {
       console.error(err);
-      const msg = `Operação bloqueada (${err.code || 'erro'}): ${err.message}`;
+      const msg = formatarErroFirestore(err, 'Operação bloqueada');
       setErroFirebase(msg);
       throw err;
     }
@@ -1657,15 +1670,22 @@ export function useEscala(user) {
     executarComTratamento(async () => {
       exigirGestorOnline();
       const operacoes = [];
+      const mapaIdsEscopados = new Map();
 
       if (Array.isArray(dados.equipe)) {
         dados.equipe.forEach((m) => {
           const { id, ...resto } = m;
           if (id && SAFE_ID_REGEX.test(id)) {
+            const idEscopado =
+              areaAtualId === AREA_PADRAO_ID || id.startsWith(`${areaAtualId}-`)
+                ? id
+                : `${areaAtualId}-${id}`;
+            mapaIdsEscopados.set(id, idEscopado);
+
             operacoes.push({
               tipo: 'set',
-              ref: doc(db, 'equipe', id),
-              dados: { ...resto, areaId: normalizarAreaId(resto.areaId || areaAtualId) },
+              ref: doc(db, 'equipe', idEscopado),
+              dados: { ...resto, areaId: areaAtualId },
             });
           }
         });
@@ -1673,11 +1693,21 @@ export function useEscala(user) {
 
       if (dados.excecoes && typeof dados.excecoes === 'object') {
         Object.entries(dados.excecoes).forEach(([chave, val]) => {
-          if (/^[a-z0-9-]+_\d{4}-\d{2}-\d{2}$/i.test(chave)) {
+          if (/^[a-z0-9-]+_\d{4}-\d{2}-\d{2}$/i.test(chave) && val?.analistaId && val?.data) {
+            const analistaEscopado =
+              mapaIdsEscopados.get(val.analistaId) ||
+              (areaAtualId === AREA_PADRAO_ID || val.analistaId.startsWith(`${areaAtualId}-`)
+                ? val.analistaId
+                : `${areaAtualId}-${val.analistaId}`);
+
             operacoes.push({
               tipo: 'set',
-              ref: doc(db, 'excecoes', chave),
-              dados: { ...val, areaId: normalizarAreaId(val.areaId || areaAtualId) },
+              ref: doc(db, 'excecoes', `${analistaEscopado}_${val.data}`),
+              dados: {
+                ...val,
+                analistaId: analistaEscopado,
+                areaId: areaAtualId,
+              },
             });
           }
         });
