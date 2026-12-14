@@ -232,7 +232,7 @@ export default function App() {
     areas, areasDisponiveisUsuario, areaAtualId, areaAtual, setAreaAtualId,
     salvarArea, removerArea,
     equipe, excecoesMap, usuariosAutorizados,
-    usuariosOnline, bancoHorasVisivel, feriadosBanco, registrosBancoHoras,
+    usuariosOnline, erroPresenca, bancoHorasVisivel, feriadosBanco, registrosBancoHoras,
     loading, erroAcesso, erroFirebase,
     iniciarSessaoOffline, encerrarSessao,
     ativarContaComToken, aprovarAcessoManual, alterarSenhaPropria, atualizarFotoPropria,
@@ -245,7 +245,7 @@ export default function App() {
     removerMembroEquipe, popularEquipeInicial, restaurarBackupJSON
   } = useEscala(user);
 
-  const turnosArea = areaAtual.turnos || [];
+  const turnosArea = areaAtual?.turnos || [];
   const emailSessaoAtual = usuarioAtivo?.email?.toLowerCase() || '';
 
   useEffect(() => {
@@ -390,7 +390,7 @@ export default function App() {
     link.href = url;
     link.download = `escala-${areaAtual.id}-${mesAtual.ano}-${String(mesAtual.mes + 1).padStart(2, '0')}.csv`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const exportarJSON = () => {
@@ -407,7 +407,7 @@ export default function App() {
     link.href = url;
     link.download = `backup-${areaAtual.id}-${formatDateISO(new Date())}.json`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleImportarJSON = (e) => {
@@ -597,6 +597,7 @@ export default function App() {
             usuariosAutorizados={isMasterAdmin ? usuariosAutorizados : []}
             areas={areas}
             isMasterAdmin={isMasterAdmin}
+            erroPresenca={erroPresenca}
             isOnline={sessaoOnlineAtiva}
           />
 

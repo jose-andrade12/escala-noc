@@ -38,7 +38,7 @@ import {
 const OFFLINE_ADMIN_STORAGE_KEY = 'noc_escala_offline_admin_v1';
 const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PRESENCE_HEARTBEAT_MS = 30 * 1000;
-const PRESENCE_TIMEOUT_MS = 10 * 60 * 1000; // 10 min para tolerar abas em segundo plano no NOC
+const PRESENCE_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_PERIODO_DIAS = 366;
 const BATCH_CHUNK_SIZE = 450;
 
@@ -93,6 +93,14 @@ function resolverCargoPadrao(role) {
   if (role === 'gestor') return 'Gestor';
   if (role === 'visualizador') return 'Visualizador';
   return 'Analista';
+}
+
+function extrairTimestampMs(valor) {
+  if (!valor) return null;
+  if (typeof valor.toMillis === 'function') return valor.toMillis();
+  if (typeof valor.seconds === 'number') return valor.seconds * 1000;
+  if (typeof valor === 'number') return valor;
+  return null;
 }
 
 async function executarOperacoesEmLotes(operacoes) {
@@ -155,6 +163,7 @@ export function useEscala(user) {
   const [usuariosAutorizados, setUsuariosAutorizados] = useState([]);
   const [presencaBruta, setPresencaBruta] = useState([]);
   const [usuariosOnline, setUsuariosOnline] = useState([]);
+  const [erroPresenca, setErroPresenca] = useState('');
 
   const [bancoHorasVisivel, setBancoHorasVisivel] = useState(false);
   const [feriadosBrutos, setFeriadosBrutos] = useState([]);
@@ -166,6 +175,7 @@ export function useEscala(user) {
   const [erroFirebase, setErroFirebase] = useState('');
   const ativandoTokenRef = useRef(false);
   const backfillExecutadoRef = useRef(false);
+  const vistoLocalmenteRef = useRef(new Map());
 
   const usuarioAtivo = user || offlineAdmin;
   const emailAtivo = usuarioAtivo?.email?.trim().toLowerCase() || '';
@@ -249,6 +259,8 @@ export function useEscala(user) {
     setUsuariosAutorizados([]);
     setPresencaBruta([]);
     setUsuariosOnline([]);
+    setErroPresenca('');
+    vistoLocalmenteRef.current.clear();
     setBancoHorasVisivel(false);
     setFeriadosBrutos([]);
     setRegistrosBancoBrutos({});
@@ -526,17 +538,34 @@ export function useEscala(user) {
     };
     assinarExcecoes(!acessoGlobal && areaRestrita !== AREA_PADRAO_ID);
 
-    // Presença online: usa filtro por área para perfis não-globais e leitura completa para Master/Global
+    // Assinatura em tempo real da presença online
     const qPresenca = acessoGlobal
       ? collection(db, 'presenca_online')
       : query(collection(db, 'presenca_online'), where('areaId', 'in', [areaRestrita, 'todas']));
 
+    let primeiraCargaPresenca = true;
     const unsubPresenca = onSnapshot(
       qPresenca,
       (snap) => {
+        setErroPresenca('');
+        const agora = Date.now();
+
+        // Marca o instante em que cada alteração chegou em tempo real (imune a relógio local desajustado)
+        snap.docChanges().forEach((change) => {
+          if (change.type === 'removed') {
+            vistoLocalmenteRef.current.delete(change.doc.id);
+          } else if (!primeiraCargaPresenca || !snap.metadata.fromCache) {
+            vistoLocalmenteRef.current.set(change.doc.id, agora);
+          }
+        });
+        primeiraCargaPresenca = false;
+
         const lista = snap.docs.map((d) => {
           const data = d.data();
-          const ts = data.ultimoAcesso?.toMillis ? data.ultimoAcesso.toMillis() : Date.now();
+          const serverMs = extrairTimestampMs(data.ultimoAcesso);
+          const localSeenMs = vistoLocalmenteRef.current.get(d.id);
+          const efetivoMs = Math.max(serverMs || 0, localSeenMs || 0) || agora;
+
           return {
             email: d.id,
             nome: data.nome || d.id,
@@ -545,13 +574,13 @@ export function useEscala(user) {
             role: data.role || 'analista',
             areaId: data.areaId || AREA_PADRAO_ID,
             online: data.online !== false,
-            ultimoAcessoMs: ts,
+            ultimoAcessoMs: efetivoMs,
           };
         });
         setPresencaBruta(lista);
       },
       (err) => {
-        console.warn('Falha ao ler presença online:', err.message);
+        setErroPresenca(`Permissão de presença: ${err.message}`);
       }
     );
 
@@ -687,7 +716,7 @@ export function useEscala(user) {
     return mapa;
   }, [registrosBancoBrutos, areaAtualId]);
 
-  // Heartbeat de presença online (atualiza ao abrir, focar aba e a cada 30s)
+  // Heartbeat de presença online
   useEffect(() => {
     if (!user || !perfilEfetivo) return;
 
@@ -707,7 +736,7 @@ export function useEscala(user) {
         online: true,
         ultimoAcesso: serverTimestamp(),
       }).catch((err) => {
-        console.warn('Falha ao registrar presença:', err.message);
+        setErroPresenca(`Erro ao publicar presença: ${err.message}`);
       });
     };
 
@@ -798,7 +827,6 @@ export function useEscala(user) {
       .trim()
       .toLowerCase();
 
-    // Remove presença sem bloquear o logout caso a rede demore
     if (emailAtual && auth.currentUser && navigator.onLine) {
       await Promise.race([
         deleteDoc(doc(db, 'presenca_online', emailAtual)).catch(() => {}),
@@ -1675,6 +1703,7 @@ export function useEscala(user) {
     excecoesMap,
     usuariosAutorizados,
     usuariosOnline,
+    erroPresenca,
     bancoHorasVisivel,
     feriadosBanco,
     registrosBancoHoras,
