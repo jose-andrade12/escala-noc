@@ -25,6 +25,7 @@ import SelfHelpModal from './components/SelfHelpModal';
 import HelpTip from './components/HelpTip';
 import EditModal from './components/EditModal';
 import TeamModal from './components/TeamModal';
+import PlantonistasPanel from './components/PlantonistasPanel';
 import { ChangePasswordModal, UpdatePhotoModal } from './components/ProfileModals';
 
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -168,6 +169,7 @@ export default function App() {
   const [modalEquipe, setModalEquipe] = useState(false);
   const [modalAreas, setModalAreas] = useState(false);
   const [modalBancoHoras, setModalBancoHoras] = useState(false);
+  const [modalPlantonistas, setModalPlantonistas] = useState(false);
   const [modalAutoAjuda, setModalAutoAjuda] = useState(false);
   const [modalSenha, setModalSenha] = useState(false);
   const [modalFoto, setModalFoto] = useState(false);
@@ -233,10 +235,14 @@ export default function App() {
     salvarArea, removerArea,
     equipe, excecoesMap, usuariosAutorizados,
     usuariosOnline, erroPresenca, bancoHorasVisivel, feriadosBanco, registrosBancoHoras,
+    podeVerPlantonistas, podeEditarPlantonistas,
+    plantonistas, registrosPlantaoMap, configPlantonistas,
     loading, erroAcesso, erroFirebase,
     iniciarSessaoOffline, encerrarSessao,
     ativarContaComToken, aprovarAcessoManual, alterarSenhaPropria, atualizarFotoPropria,
-    salvarPerfilVisualizador, alterarRolePerfil, removerPerfilAcesso,
+    salvarPerfilVisualizador, alterarRolePerfil, alterarAcessoPlantonistas, removerPerfilAcesso,
+    salvarPlantonista, removerPlantonista,
+    salvarRegistroPlantao, removerRegistroPlantao, salvarConfigPlantonistas,
     alternarVisibilidadeBancoHoras, salvarFeriadoBanco, removerFeriadoBanco,
     salvarRegistroBancoHoras, importarBancoHorasPadrao2026,
     salvarExcecao, removerExcecao, aplicarSequencia4x2APartirDe,
@@ -259,6 +265,7 @@ export default function App() {
     setModalEquipe(false);
     setModalAreas(false);
     setModalBancoHoras(false);
+    setModalPlantonistas(false);
     setModalAutoAjuda(false);
     setModalSenha(false);
     setModalFoto(false);
@@ -272,6 +279,12 @@ export default function App() {
     }
   }, [isAdmin, bancoHorasVisivel, modalBancoHoras]);
 
+  useEffect(() => {
+    if (!podeVerPlantonistas && modalPlantonistas) {
+      setModalPlantonistas(false);
+    }
+  }, [podeVerPlantonistas, modalPlantonistas]);
+
   const handleLogoutSeguro = async () => {
     if (saindo) return;
     setSaindo(true);
@@ -279,6 +292,7 @@ export default function App() {
     setModalEquipe(false);
     setModalAreas(false);
     setModalBancoHoras(false);
+    setModalPlantonistas(false);
     setModalAutoAjuda(false);
     setModalSenha(false);
     setModalFoto(false);
@@ -297,6 +311,7 @@ export default function App() {
   const podeEditar = Boolean(isAdmin && user && isOnline);
   const podeGerenciarAreas = Boolean(isMasterAdmin && user && isOnline);
   const podeAcessarBancoHoras = Boolean(isAdmin || bancoHorasVisivel);
+  const podeEditarModuloPlantonistas = Boolean(podeEditarPlantonistas && isOnline);
   const isVisualizador = perfilAtual?.role === 'visualizador';
 
   const analistaSelecionadoObj = useMemo(
@@ -728,6 +743,18 @@ export default function App() {
                 <Upload className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Restaurar</span>
               </button>
             </>
+          )}
+
+          {podeVerPlantonistas && (
+            <button
+              type="button"
+              onClick={() => setModalPlantonistas(true)}
+              title="Abrir painel de escala de plantonistas"
+              className="flex items-center justify-center gap-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-200 font-semibold text-xs px-3 py-2 rounded-xl transition"
+            >
+              <Clock className="w-3.5 h-3.5 text-amber-300" />
+              <span>Plantonistas</span>
+            </button>
           )}
         </div>
 
@@ -1332,6 +1359,24 @@ export default function App() {
         />
       )}
 
+      {/* Painel de Plantonistas */}
+      {podeVerPlantonistas && modalPlantonistas && (
+        <PlantonistasPanel
+          mesInicial={mesAtual}
+          areaAtual={areaAtual}
+          podeEditar={podeEditarModuloPlantonistas}
+          plantonistas={plantonistas}
+          registrosMap={registrosPlantaoMap}
+          configPlantonistas={configPlantonistas}
+          onClose={() => setModalPlantonistas(false)}
+          onSavePlantonista={salvarPlantonista}
+          onDeletePlantonista={removerPlantonista}
+          onSaveRegistro={salvarRegistroPlantao}
+          onDeleteRegistro={removerRegistroPlantao}
+          onSaveConfig={salvarConfigPlantonistas}
+        />
+      )}
+
       {/* Modal de Instruções para Instalar no iPhone / iPad */}
       {mostrarAjudaIOS && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
@@ -1390,6 +1435,7 @@ export default function App() {
           onSaveMember={salvarMembroEquipe}
           onSaveViewer={salvarPerfilVisualizador}
           onChangeUserRole={alterarRolePerfil}
+          onChangePlantonistasAccess={alterarAcessoPlantonistas}
           onDeleteViewer={removerPerfilAcesso}
           onReorderMembers={reordenarAnalistas}
           onDeleteMember={removerMembroEquipe}

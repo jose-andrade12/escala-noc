@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   X, UserPlus, Pencil, Trash2, Check, Database, ArrowUp, ArrowDown,
-  KeyRound, Copy, Ban, ShieldCheck, RefreshCw, Upload, Eye, Users, Shield
+  KeyRound, Copy, Ban, ShieldCheck, RefreshCw, Upload, Eye, Users, Shield, Clock
 } from 'lucide-react';
 import {
   AREA_PADRAO_ID,
@@ -22,6 +22,10 @@ const CARGOS_SUGERIDOS = [
   'Coordenador / Gestor',
 ];
 
+function normalizarAcessoPlantonistas(valor) {
+  return ['visualizador', 'gestao'].includes(valor) ? valor : 'nenhum';
+}
+
 export default function TeamModal({
   isMasterAdmin,
   equipe,
@@ -32,6 +36,7 @@ export default function TeamModal({
   onSaveMember,
   onSaveViewer,
   onChangeUserRole,
+  onChangePlantonistasAccess,
   onDeleteViewer,
   onReorderMembers,
   onDeleteMember,
@@ -62,6 +67,7 @@ export default function TeamModal({
   const [visEmail, setVisEmail] = useState('');
   const [visAreaId, setVisAreaId] = useState(areaAtual?.id || AREA_PADRAO_ID);
   const [visRole, setVisRole] = useState('visualizador');
+  const [visPlantonistasAcesso, setVisPlantonistasAcesso] = useState('nenhum');
 
   const [salvando, setSalvando] = useState(false);
   const [copiadoEmail, setCopiadoEmail] = useState('');
@@ -112,6 +118,7 @@ export default function TeamModal({
     setVisEmail(v.email || '');
     setVisAreaId(v.areaId || areaAtual?.id || AREA_PADRAO_ID);
     setVisRole(v.role === 'gestor' ? 'gestor' : 'visualizador');
+    setVisPlantonistasAcesso(normalizarAcessoPlantonistas(v.plantonistasAcesso));
   };
 
   const limparFormularioVisualizador = () => {
@@ -121,6 +128,7 @@ export default function TeamModal({
     setVisEmail('');
     setVisAreaId(areaAtual?.id || AREA_PADRAO_ID);
     setVisRole('visualizador');
+    setVisPlantonistasAcesso('nenhum');
   };
 
   const handleUploadFoto = async (e) => {
@@ -168,6 +176,7 @@ export default function TeamModal({
         email: visEmail.trim().toLowerCase(),
         areaId: visAreaId,
         role: visRole,
+        plantonistasAcesso: visPlantonistasAcesso,
       });
       limparFormularioVisualizador();
     } finally {
@@ -203,7 +212,7 @@ export default function TeamModal({
               </h3>
               <HelpTip
                 title="Equipe na Escala vs. Perfis de Visualização / Gestão"
-                text="Na aba Colaboradores na Escala você cadastra quem atua nos turnos. Na aba Perfis Visualização & Gestão (exclusiva do Master), você cria usuários somente leitura e pode editar dados ou liberar/revogar permissão de edição (Gestão)."
+                text="Na aba Colaboradores na Escala você cadastra quem atua nos turnos. Na aba Perfis Visualização & Gestão (exclusiva do Master), você cria usuários somente leitura, promove para Gestão e define o acesso individual ao painel Plantonistas."
               />
             </div>
             <p className="text-xs text-blue-200/70">
@@ -453,6 +462,7 @@ export default function TeamModal({
                             ? usuariosAutorizados.find((u) => u.email === m.email?.toLowerCase())
                             : null;
                           const bloqueado = Boolean(acesso?.bloqueado);
+                          const acessoPlantao = normalizarAcessoPlantonistas(acesso?.plantonistasAcesso);
 
                           return (
                             <div
@@ -498,6 +508,18 @@ export default function TeamModal({
                                     <span className="text-[10px] bg-blue-900/70 text-cyan-200 border border-blue-700/60 px-2 py-0.5 rounded-md font-medium">
                                       {m.cargo || 'Analista'}
                                     </span>
+                                    {isMasterAdmin && acessoPlantao !== 'nenhum' && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
+                                          acessoPlantao === 'gestao'
+                                            ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                                            : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40'
+                                        }`}
+                                      >
+                                        <Clock className="w-2.5 h-2.5" />
+                                        Plantonistas: {acessoPlantao === 'gestao' ? 'Gestão' : 'Leitura'}
+                                      </span>
+                                    )}
                                     {bloqueado && (
                                       <span className="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded-full font-bold">
                                         BLOQUEADO
@@ -511,6 +533,19 @@ export default function TeamModal({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5">
+                                {isMasterAdmin && acesso && onChangePlantonistasAccess && (
+                                  <select
+                                    value={acessoPlantao}
+                                    onChange={(e) => onChangePlantonistasAccess(m.email, e.target.value)}
+                                    title="Permissão individual no módulo Plantonistas"
+                                    className="bg-[#060d1f] border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] text-amber-200 focus:outline-none focus:border-amber-400"
+                                  >
+                                    <option value="nenhum">Plantonistas: Sem acesso</option>
+                                    <option value="visualizador">Plantonistas: Visualizador</option>
+                                    <option value="gestao">Plantonistas: Gestão/Edição</option>
+                                  </select>
+                                )}
+
                                 {isMasterAdmin && acesso && (
                                   <div className="flex items-center gap-1.5 bg-[#060d1f] border border-blue-900/70 rounded-lg px-2.5 py-1 text-[11px]">
                                     <KeyRound className="w-3 h-3 text-amber-400" />
@@ -606,11 +641,11 @@ export default function TeamModal({
           <>
             <form onSubmit={handleSubmitVisualizador} className="p-5 bg-[#060d1f] border-b border-blue-900/60 space-y-3">
               <div className="p-3 rounded-xl bg-cyan-950/35 border border-cyan-500/35 text-[11px] text-cyan-100">
-                <strong>Controle de Autonomia (Exclusivo Master):</strong> cadastre perfis para visualização das escalas sem criar colunas na grade. Utilize o botão <strong>Editar</strong> na lista abaixo para atualizar nome, cargo, e-mail, área ou nível de acesso.
+                <strong>Controle de Autonomia (Exclusivo Master):</strong> cadastre perfis para visualização das escalas sem criar colunas na grade e defina individualmente o acesso ao painel <strong>Plantonistas</strong> (*Sem acesso*, *Visualizador* ou *Gestão/Edição*).
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                <div className="md:col-span-3">
+                <div className="md:col-span-4">
                   <label className="block text-[11px] text-blue-200/80 mb-1">Nome Completo</label>
                   <input
                     type="text"
@@ -622,7 +657,7 @@ export default function TeamModal({
                   />
                 </div>
 
-                <div className="md:col-span-2">
+                <div className="md:col-span-4">
                   <label className="block text-[11px] text-blue-200/80 mb-1">Cargo / Setor</label>
                   <input
                     type="text"
@@ -634,7 +669,7 @@ export default function TeamModal({
                   />
                 </div>
 
-                <div className="md:col-span-3">
+                <div className="md:col-span-4">
                   <label className="block text-[11px] text-blue-200/80 mb-1">E-mail de Acesso</label>
                   <input
                     type="email"
@@ -645,13 +680,15 @@ export default function TeamModal({
                     className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-3 py-2 text-xs text-white"
                   />
                 </div>
+              </div>
 
-                <div className="md:col-span-2">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-4">
                   <label className="block text-[11px] text-blue-200/80 mb-1">Área Liberada</label>
                   <select
                     value={visAreaId}
                     onChange={(e) => setVisAreaId(e.target.value)}
-                    className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-2 py-2 text-xs text-white"
+                    className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-2.5 py-2 text-xs text-white"
                   >
                     <option value={areaAtual?.id || AREA_PADRAO_ID}>
                       {areaAtual?.nome || 'NOC 24×7'}
@@ -660,20 +697,33 @@ export default function TeamModal({
                   </select>
                 </div>
 
-                <div className="md:col-span-2">
-                  <label className="block text-[11px] text-blue-200/80 mb-1">Nível de Acesso</label>
+                <div className="md:col-span-4">
+                  <label className="block text-[11px] text-blue-200/80 mb-1">Acesso na Escala Principal</label>
                   <select
                     value={visRole}
                     onChange={(e) => setVisRole(e.target.value)}
-                    className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-2 py-2 text-xs text-white"
+                    className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-2.5 py-2 text-xs text-white"
                   >
                     <option value="visualizador">Visualizador (Leitura)</option>
                     <option value="gestor">Gestão (Edição)</option>
                   </select>
                 </div>
+
+                <div className="md:col-span-4">
+                  <label className="block text-[11px] text-amber-200/90 mb-1">Acesso ao Painel Plantonistas</label>
+                  <select
+                    value={visPlantonistasAcesso}
+                    onChange={(e) => setVisPlantonistasAcesso(e.target.value)}
+                    className="w-full bg-[#0b1736] border border-amber-500/40 rounded-xl px-2.5 py-2 text-xs text-amber-200"
+                  >
+                    <option value="nenhum">Sem acesso</option>
+                    <option value="visualizador">Visualizador (Leitura)</option>
+                    <option value="gestao">Gestão / Edição</option>
+                  </select>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 {editandoVisEmail ? (
                   <span className="text-[11px] text-cyan-300">
                     Editando perfil: <strong>{editandoVisEmail}</strong>
@@ -719,6 +769,7 @@ export default function TeamModal({
                     const bloqueado = Boolean(v.bloqueado);
                     const isGestaoDelegada = v.role === 'gestor';
                     const emEdicao = editandoVisEmail === v.email;
+                    const acessoPlantao = normalizarAcessoPlantonistas(v.plantonistasAcesso);
                     const nomeAreaEscopo =
                       v.areaId === 'todas'
                         ? 'Todas as Áreas'
@@ -760,6 +811,18 @@ export default function TeamModal({
                               <span className="text-[10px] bg-blue-950 text-blue-200 border border-blue-800 px-2 py-0.5 rounded-md">
                                 {nomeAreaEscopo}
                               </span>
+                              {acessoPlantao !== 'nenhum' && (
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
+                                    acessoPlantao === 'gestao'
+                                      ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                                      : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40'
+                                  }`}
+                                >
+                                  <Clock className="w-2.5 h-2.5" />
+                                  Plantonistas: {acessoPlantao === 'gestao' ? 'Gestão' : 'Leitura'}
+                                </span>
+                              )}
                               {bloqueado && (
                                 <span className="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded-full font-bold">
                                   BLOQUEADO
@@ -773,6 +836,20 @@ export default function TeamModal({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {/* Seletor Individual do Módulo Plantonistas */}
+                          {onChangePlantonistasAccess && (
+                            <select
+                              value={acessoPlantao}
+                              onChange={(e) => onChangePlantonistasAccess(v.email, e.target.value)}
+                              title="Permissão individual no módulo Plantonistas"
+                              className="bg-[#060d1f] border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] text-amber-200 focus:outline-none focus:border-amber-400"
+                            >
+                              <option value="nenhum">Plantonistas: Sem acesso</option>
+                              <option value="visualizador">Plantonistas: Visualizador</option>
+                              <option value="gestao">Plantonistas: Gestão/Edição</option>
+                            </select>
+                          )}
+
                           {/* Botão Exclusivo do Master para Promover para Gestão ou Reverter para Visualizador */}
                           <button
                             type="button"
