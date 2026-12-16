@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X, UserPlus, Pencil, Trash2, Check, Database, ArrowUp, ArrowDown,
-  KeyRound, Copy, Ban, ShieldCheck, RefreshCw, Upload, Eye, Users, Shield, Clock
+  KeyRound, Copy, Ban, ShieldCheck, RefreshCw, Upload, Eye, Users, Shield,
+  Clock, AlertCircle
 } from 'lucide-react';
 import {
   AREA_PADRAO_ID,
@@ -22,21 +23,33 @@ const CARGOS_SUGERIDOS = [
   'Coordenador / Gestor',
 ];
 
+const DATA_REF_PADRAO = '2026-12-10';
+
 function normalizarAcessoPlantonistas(valor) {
-  return ['visualizador', 'gestao'].includes(valor) ? valor : 'nenhum';
+  if (valor === 'editar' || valor === 'gestao') return 'editar';
+  if (valor === 'visualizar' || valor === 'visualizador') return 'visualizar';
+  return 'nenhum';
+}
+
+function isValidDateISO(val) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(val || ''))) return false;
+  const [y, m, d] = val.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
 }
 
 export default function TeamModal({
   isMasterAdmin,
-  equipe,
-  usuariosAutorizados,
+  equipe = [],
+  usuariosAutorizados = [],
+  plantonistasPermissoes = {},
   areaAtual,
   areas = [],
   onClose,
   onSaveMember,
   onSaveViewer,
   onChangeUserRole,
-  onChangePlantonistasAccess,
+  onSavePlantonistasPermissoes,
   onDeleteViewer,
   onReorderMembers,
   onDeleteMember,
@@ -45,7 +58,10 @@ export default function TeamModal({
   onApproveAccess,
   onLoadDefault,
 }) {
-  const turnosArea = areaAtual?.turnos || [];
+  const areaAtualId = areaAtual?.id || AREA_PADRAO_ID;
+  const turnosArea = useMemo(() => areaAtual?.turnos || [], [areaAtual]);
+  const turnoInicialId = turnosArea[0]?.id || 'manha';
+
   const [abaModal, setAbaModal] = useState('escala'); // 'escala' | 'visualizadores'
 
   // Formulário de Colaborador na Escala
@@ -54,10 +70,10 @@ export default function TeamModal({
   const [cargo, setCargo] = useState('Analista NOC');
   const [email, setEmail] = useState('');
   const [fotoUrl, setFotoUrl] = useState('');
-  const [turno, setTurno] = useState(turnosArea[0]?.id || 'manha');
+  const [turno, setTurno] = useState(turnoInicialId);
   const [escala, setEscala] = useState('4x2');
-  const [ordem, setOrdem] = useState(1);
-  const [dataRef, setDataRef] = useState('2026-12-10');
+  const [ordem, setOrdem] = useState(() => equipe.filter((x) => x.turno === turnoInicialId).length + 1);
+  const [dataRef, setDataRef] = useState(DATA_REF_PADRAO);
   const [posicaoCiclo, setPosicaoCiclo] = useState(0);
 
   // Formulário de Perfil de Acesso (Visualizador / Gestão Delegada)
@@ -65,60 +81,103 @@ export default function TeamModal({
   const [visNome, setVisNome] = useState('');
   const [visCargo, setVisCargo] = useState('Observador / Coordenação');
   const [visEmail, setVisEmail] = useState('');
-  const [visAreaId, setVisAreaId] = useState(areaAtual?.id || AREA_PADRAO_ID);
+  const [visAreaId, setVisAreaId] = useState(areaAtualId);
   const [visRole, setVisRole] = useState('visualizador');
   const [visPlantonistasAcesso, setVisPlantonistasAcesso] = useState('nenhum');
 
   const [salvando, setSalvando] = useState(false);
   const [copiadoEmail, setCopiadoEmail] = useState('');
+  const [erroModal, setErroModal] = useState('');
+  const [sucessoModal, setSucessoModal] = useState('');
+
+  // Garante turno válido ao alternar área
+  useEffect(() => {
+    if (turnosArea.length > 0 && !turnosArea.some((t) => t.id === turno)) {
+      const novoTurno = turnosArea[0].id;
+      setTurno(novoTurno);
+      if (!editandoId) {
+        setOrdem(equipe.filter((x) => x.turno === novoTurno).length + 1);
+      }
+    }
+  }, [turnosArea, turno, editandoId, equipe]);
+
+  // Sincroniza área padrão do formulário de visualizador quando não está em edição
+  useEffect(() => {
+    if (!editandoVisEmail) {
+      setVisAreaId(areaAtualId);
+    }
+  }, [areaAtualId, editandoVisEmail]);
+
+  const notificarSucesso = (msg) => {
+    setErroModal('');
+    setSucessoModal(msg);
+    setTimeout(() => setSucessoModal(''), 3200);
+  };
 
   const opcoesCiclo = obterOpcoesCicloEscala(escala);
   const offsetSeguro = opcoesCiclo.some((o) => o.offset === posicaoCiclo) ? posicaoCiclo : 0;
-  const dataBaseCalculada = calcularDataBasePorPosicao(dataRef, escala === '5x2' ? 0 : offsetSeguro);
+  const dataRefValida = isValidDateISO(dataRef) ? dataRef : DATA_REF_PADRAO;
+  const dataBaseCalculada = calcularDataBasePorPosicao(
+    dataRefValida,
+    escala === '5x2' ? 0 : offsetSeguro
+  );
   const previewDias = gerarPreviewCiclo4x2(dataBaseCalculada, escala, 12);
 
-  // Perfis externos à grade (Visualizadores e Gestores Delegados)
-  const perfisAcessoExternos = usuariosAutorizados.filter((u) => {
-    if (u.role !== 'visualizador' && u.role !== 'gestor') return false;
-    const areaU = u.areaId || AREA_PADRAO_ID;
-    return areaU === 'todas' || areaU === areaAtual?.id;
-  });
+  // Perfis externos à grade (Visualizadores e Gestores Delegados) isolados pela área atual ou globais
+  const perfisAcessoExternos = useMemo(() => {
+    return usuariosAutorizados.filter((u) => {
+      if (u.role !== 'visualizador' && u.role !== 'gestor') return false;
+      const areaU = u.areaId || AREA_PADRAO_ID;
+      return areaU === 'todas' || areaU === areaAtualId;
+    });
+  }, [usuariosAutorizados, areaAtualId]);
+
+  const listaAreasSelect = useMemo(() => {
+    if (Array.isArray(areas) && areas.length > 0) return areas;
+    return [{ id: areaAtualId, nome: areaAtual?.nome || 'NOC 24×7' }];
+  }, [areas, areaAtualId, areaAtual]);
 
   const preencherEdicao = (m) => {
+    setErroModal('');
     setAbaModal('escala');
     setEditandoId(m.id);
     setNome(m.nome);
     setCargo(m.cargo || 'Analista NOC');
     setEmail(m.email || '');
     setFotoUrl(m.fotoUrl || '');
-    setTurno(turnosArea.some((t) => t.id === m.turno) ? m.turno : turnosArea[0]?.id || 'manha');
+    setTurno(turnosArea.some((t) => t.id === m.turno) ? m.turno : turnoInicialId);
     setEscala(m.escala || '4x2');
     setOrdem(m.ordem || 1);
-    setDataRef(m.dataBase || '2026-12-01');
+    setDataRef(isValidDateISO(m.dataBase) ? m.dataBase : '2026-12-01');
     setPosicaoCiclo(0);
   };
 
   const limparFormulario = () => {
+    const proximoTurno = turnoInicialId;
     setEditandoId(null);
     setNome('');
     setCargo('Analista NOC');
     setEmail('');
     setFotoUrl('');
-    setTurno(turnosArea[0]?.id || 'manha');
+    setTurno(proximoTurno);
     setEscala('4x2');
-    setOrdem(equipe.filter((x) => x.turno === turno).length + 1);
+    setOrdem(equipe.filter((x) => x.turno === proximoTurno).length + 1);
+    setDataRef(DATA_REF_PADRAO);
     setPosicaoCiclo(0);
   };
 
   const preencherEdicaoVisualizador = (v) => {
+    setErroModal('');
     setAbaModal('visualizadores');
     setEditandoVisEmail(v.email);
     setVisNome(v.nome || '');
     setVisCargo(v.cargo || 'Observador / Coordenação');
     setVisEmail(v.email || '');
-    setVisAreaId(v.areaId || areaAtual?.id || AREA_PADRAO_ID);
+    setVisAreaId(v.areaId || areaAtualId);
     setVisRole(v.role === 'gestor' ? 'gestor' : 'visualizador');
-    setVisPlantonistasAcesso(normalizarAcessoPlantonistas(v.plantonistasAcesso));
+    setVisPlantonistasAcesso(
+      normalizarAcessoPlantonistas(plantonistasPermissoes?.[v.email?.toLowerCase()])
+    );
   };
 
   const limparFormularioVisualizador = () => {
@@ -126,9 +185,35 @@ export default function TeamModal({
     setVisNome('');
     setVisCargo('Observador / Coordenação');
     setVisEmail('');
-    setVisAreaId(areaAtual?.id || AREA_PADRAO_ID);
+    setVisAreaId(areaAtualId);
     setVisRole('visualizador');
     setVisPlantonistasAcesso('nenhum');
+  };
+
+  const handleAlterarPermissaoPlantonistas = async (emailAlvo, novoNivelRaw) => {
+    if (!isMasterAdmin || !onSavePlantonistasPermissoes || salvando) return;
+    const emailNorm = String(emailAlvo || '').trim().toLowerCase();
+    if (!emailNorm) return;
+
+    const novoNivel = normalizarAcessoPlantonistas(novoNivelRaw);
+    const proximoMapa = { ...(plantonistasPermissoes || {}) };
+
+    if (novoNivel === 'visualizar' || novoNivel === 'editar') {
+      proximoMapa[emailNorm] = novoNivel;
+    } else {
+      delete proximoMapa[emailNorm];
+    }
+
+    setErroModal('');
+    setSalvando(true);
+    try {
+      await onSavePlantonistasPermissoes(proximoMapa);
+      notificarSucesso('Permissão do painel Plantonistas atualizada.');
+    } catch (err) {
+      setErroModal(err?.message || 'Erro ao atualizar permissão do painel Plantonistas.');
+    } finally {
+      setSalvando(false);
+    }
   };
 
   const handleUploadFoto = async (e) => {
@@ -138,27 +223,83 @@ export default function TeamModal({
       const b64 = await redimensionarImagemBase64(file, 128);
       setFotoUrl(b64);
     } catch (err) {
-      alert(err.message);
+      setErroModal(err?.message || 'Falha ao processar imagem.');
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!nome.trim()) return;
+    if (!nome.trim() || salvando) return;
+    setErroModal('');
+
+    const emailNorm = isMasterAdmin ? email.trim().toLowerCase() : '';
+
+    // Previne colisão de e-mail entre colaboradores ou áreas distintas
+    if (isMasterAdmin && emailNorm) {
+      const conflitoEquipe = equipe.find(
+        (m) => m.id !== editandoId && m.email?.trim().toLowerCase() === emailNorm
+      );
+      if (conflitoEquipe) {
+        setErroModal(`O e-mail "${emailNorm}" já está vinculado ao colaborador ${conflitoEquipe.nome}.`);
+        return;
+      }
+
+      const usuarioExistente = usuariosAutorizados.find((u) => u.email === emailNorm);
+      if (usuarioExistente) {
+        if (usuarioExistente.role === 'visualizador' || usuarioExistente.role === 'gestor') {
+          setErroModal(
+            `O e-mail "${emailNorm}" já está cadastrado na aba "Perfis Visualização & Gestão". Remova-o de lá antes de vinculá-lo à grade.`
+          );
+          return;
+        }
+        if (
+          usuarioExistente.areaId &&
+          usuarioExistente.areaId !== 'todas' &&
+          usuarioExistente.areaId !== areaAtualId &&
+          usuarioExistente.analistaId !== editandoId
+        ) {
+          setErroModal(
+            `O e-mail "${emailNorm}" já está vinculado à área "${usuarioExistente.areaId}". Use outro e-mail para manter o isolamento por área.`
+          );
+          return;
+        }
+      }
+    }
+
     setSalvando(true);
     try {
+      const anterior = editandoId ? equipe.find((m) => m.id === editandoId) : null;
+      const emailAnterior = anterior?.email?.trim().toLowerCase() || '';
+
       await onSaveMember({
         id: editandoId,
         nome: nome.trim(),
         cargo: cargo.trim() || 'Analista',
-        email: email.trim().toLowerCase(),
+        email: emailNorm,
         fotoUrl: fotoUrl.trim(),
         turno,
         escala,
         ordem: Number(ordem) || 1,
         dataBase: dataBaseCalculada,
       });
+
+      // Remove permissão de plantonista do e-mail antigo caso o e-mail tenha sido alterado/removido
+      if (
+        isMasterAdmin &&
+        onSavePlantonistasPermissoes &&
+        emailAnterior &&
+        emailAnterior !== emailNorm &&
+        plantonistasPermissoes?.[emailAnterior]
+      ) {
+        const proximoMapa = { ...plantonistasPermissoes };
+        delete proximoMapa[emailAnterior];
+        await onSavePlantonistasPermissoes(proximoMapa);
+      }
+
       limparFormulario();
+      notificarSucesso(editandoId ? 'Colaborador atualizado!' : 'Colaborador cadastrado!');
+    } catch (err) {
+      setErroModal(err?.message || 'Erro ao salvar colaborador.');
     } finally {
       setSalvando(false);
     }
@@ -166,19 +307,53 @@ export default function TeamModal({
 
   const handleSubmitVisualizador = async (e) => {
     e.preventDefault();
-    if (!visNome.trim() || !visEmail.trim()) return;
+    if (!visNome.trim() || !visEmail.trim() || salvando) return;
+    setErroModal('');
+
+    const emailLimpo = visEmail.trim().toLowerCase();
+
+    // Evita conflito com analista já vinculado na grade
+    const usuarioExistente = usuariosAutorizados.find((u) => u.email === emailLimpo);
+    if (
+      usuarioExistente &&
+      usuarioExistente.role === 'analista' &&
+      editandoVisEmail !== emailLimpo
+    ) {
+      setErroModal(
+        `O e-mail "${emailLimpo}" já pertence a um analista da grade. Edite-o na aba "Colaboradores na Escala".`
+      );
+      return;
+    }
+
     setSalvando(true);
     try {
       await onSaveViewer({
         emailOriginal: editandoVisEmail,
         nome: visNome.trim(),
         cargo: visCargo.trim() || 'Observador',
-        email: visEmail.trim().toLowerCase(),
+        email: emailLimpo,
         areaId: visAreaId,
         role: visRole,
-        plantonistasAcesso: visPlantonistasAcesso,
       });
+
+      if (onSavePlantonistasPermissoes) {
+        const proximoMapa = { ...(plantonistasPermissoes || {}) };
+        if (editandoVisEmail && editandoVisEmail !== emailLimpo) {
+          delete proximoMapa[editandoVisEmail];
+        }
+        const nivelPlantao = normalizarAcessoPlantonistas(visPlantonistasAcesso);
+        if (nivelPlantao === 'visualizar' || nivelPlantao === 'editar') {
+          proximoMapa[emailLimpo] = nivelPlantao;
+        } else {
+          delete proximoMapa[emailLimpo];
+        }
+        await onSavePlantonistasPermissoes(proximoMapa);
+      }
+
       limparFormularioVisualizador();
+      notificarSucesso(editandoVisEmail ? 'Perfil atualizado!' : 'Perfil de acesso cadastrado!');
+    } catch (err) {
+      setErroModal(err?.message || 'Erro ao salvar perfil de acesso.');
     } finally {
       setSalvando(false);
     }
@@ -186,18 +361,51 @@ export default function TeamModal({
 
   const moverOrdem = async (listaTurno, index, direcao) => {
     const novoIdx = index + direcao;
-    if (novoIdx < 0 || novoIdx >= listaTurno.length) return;
+    if (novoIdx < 0 || novoIdx >= listaTurno.length || salvando) return;
     const copia = [...listaTurno];
     const [removido] = copia.splice(index, 1);
     copia.splice(novoIdx, 0, removido);
-    await onReorderMembers(copia);
+    setErroModal('');
+    setSalvando(true);
+    try {
+      await onReorderMembers(copia);
+    } catch (err) {
+      setErroModal(err?.message || 'Erro ao reordenar colaboradores.');
+    } finally {
+      setSalvando(false);
+    }
   };
 
-  const copiarConvite = (nomePessoa, emailPessoa, token) => {
+  const copiarConvite = async (nomePessoa, emailPessoa, token) => {
     const texto = `Acesso Escala (${areaAtual?.nome || 'NOC 24x7'})\nLink: ${window.location.origin}${window.location.pathname}\nE-mail: ${emailPessoa}\nToken de 1º Acesso: ${token}`;
-    navigator.clipboard.writeText(texto);
+    try {
+      await navigator.clipboard.writeText(texto);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = texto;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
     setCopiadoEmail(emailPessoa);
     setTimeout(() => setCopiadoEmail(''), 2500);
+  };
+
+  const executarAcaoSegura = async (fn, msgSucesso) => {
+    if (salvando) return;
+    setErroModal('');
+    setSalvando(true);
+    try {
+      await fn();
+      if (msgSucesso) notificarSucesso(msgSucesso);
+    } catch (err) {
+      setErroModal(err?.message || 'Falha ao executar operação.');
+    } finally {
+      setSalvando(false);
+    }
   };
 
   return (
@@ -208,11 +416,11 @@ export default function TeamModal({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-base sm:text-lg font-bold text-white">
-                Equipe & Acessos — {areaAtual?.nome || 'NOC 24×7'}
+                Equipe &amp; Acessos — {areaAtual?.nome || 'NOC 24×7'}
               </h3>
               <HelpTip
                 title="Equipe na Escala vs. Perfis de Visualização / Gestão"
-                text="Na aba Colaboradores na Escala você cadastra quem atua nos turnos. Na aba Perfis Visualização & Gestão (exclusiva do Master), você cria usuários somente leitura, promove para Gestão e define o acesso individual ao painel Plantonistas."
+                text="Na aba Colaboradores na Escala você cadastra quem atua nos turnos desta área. Na aba Perfis Visualização & Gestão (exclusiva do Master), você cria usuários somente leitura, promove para Gestão e define o acesso individual ao painel Plantonistas."
               />
             </div>
             <p className="text-xs text-blue-200/70">
@@ -228,7 +436,10 @@ export default function TeamModal({
         <div className="px-5 py-2.5 bg-[#08132e] border-b border-blue-900/60 flex flex-wrap gap-2 text-xs">
           <button
             type="button"
-            onClick={() => setAbaModal('escala')}
+            onClick={() => {
+              setErroModal('');
+              setAbaModal('escala');
+            }}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold transition ${
               abaModal === 'escala'
                 ? 'bg-blue-600 text-white'
@@ -241,17 +452,34 @@ export default function TeamModal({
           {isMasterAdmin && (
             <button
               type="button"
-              onClick={() => setAbaModal('visualizadores')}
+              onClick={() => {
+                setErroModal('');
+                setAbaModal('visualizadores');
+              }}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold transition ${
                 abaModal === 'visualizadores'
                   ? 'bg-cyan-600 text-slate-950'
                   : 'bg-[#060d1f] text-cyan-200/80 hover:text-white border border-blue-900/60'
               }`}
             >
-              <Eye className="w-3.5 h-3.5" /> Perfis Visualização & Gestão ({perfisAcessoExternos.length})
+              <Eye className="w-3.5 h-3.5" /> Perfis Visualização &amp; Gestão ({perfisAcessoExternos.length})
             </button>
           )}
         </div>
+
+        {/* Feedback Interno do Modal */}
+        {erroModal && (
+          <div className="mx-5 mt-3 p-3 rounded-xl bg-rose-950/85 border border-rose-500/60 text-rose-200 text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{erroModal}</span>
+          </div>
+        )}
+        {sucessoModal && (
+          <div className="mx-5 mt-3 p-3 rounded-xl bg-emerald-950/85 border border-emerald-500/60 text-emerald-200 text-xs flex items-center gap-2">
+            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{sucessoModal}</span>
+          </div>
+        )}
 
         {/* ================================================================= */}
         {/* ABA 1: COLABORADORES NA ESCALA                                    */}
@@ -329,7 +557,13 @@ export default function TeamModal({
                   <label className="block text-[11px] text-blue-200/80 mb-1">Turno</label>
                   <select
                     value={turno}
-                    onChange={(e) => setTurno(e.target.value)}
+                    onChange={(e) => {
+                      const novoTurno = e.target.value;
+                      setTurno(novoTurno);
+                      if (!editandoId) {
+                        setOrdem(equipe.filter((x) => x.turno === novoTurno).length + 1);
+                      }
+                    }}
                     className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-2.5 py-2 text-xs text-white"
                   >
                     {turnosArea.map((t) => (
@@ -422,10 +656,10 @@ export default function TeamModal({
                   <button
                     type="submit"
                     disabled={salvando}
-                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-2 px-4 rounded-xl"
+                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-medium py-2 px-4 rounded-xl"
                   >
                     {editandoId ? <Check className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-                    {editandoId ? 'Salvar Alterações' : 'Cadastrar Colaborador'}
+                    {salvando ? 'Salvando...' : editandoId ? 'Salvar Alterações' : 'Cadastrar Colaborador'}
                   </button>
                 </div>
               </div>
@@ -438,10 +672,14 @@ export default function TeamModal({
                   <p className="text-sm text-blue-200/70 mb-3">
                     Nenhum colaborador cadastrado nesta área ({areaAtual?.nome}).
                   </p>
-                  {isMasterAdmin && areaAtual?.id === AREA_PADRAO_ID && (
+                  {isMasterAdmin && areaAtualId === AREA_PADRAO_ID && (
                     <button
-                      onClick={onLoadDefault}
-                      className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-4 py-2 rounded-xl"
+                      type="button"
+                      disabled={salvando}
+                      onClick={() =>
+                        executarAcaoSegura(() => onLoadDefault(), 'Equipe padrão carregada!')
+                      }
+                      className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-medium px-4 py-2 rounded-xl"
                     >
                       <Database className="w-4 h-4" /> Carregar Equipe Padrão (14)
                     </button>
@@ -458,11 +696,14 @@ export default function TeamModal({
                       </h4>
                       <div className="divide-y divide-blue-900/50 border border-blue-900/60 rounded-xl overflow-hidden">
                         {listaTurno.map((m, idx) => {
-                          const acesso = isMasterAdmin
-                            ? usuariosAutorizados.find((u) => u.email === m.email?.toLowerCase())
+                          const emailMembroNorm = m.email?.trim().toLowerCase() || '';
+                          const acesso = isMasterAdmin && emailMembroNorm
+                            ? usuariosAutorizados.find((u) => u.email === emailMembroNorm)
                             : null;
                           const bloqueado = Boolean(acesso?.bloqueado);
-                          const acessoPlantao = normalizarAcessoPlantonistas(acesso?.plantonistasAcesso);
+                          const acessoPlantao = normalizarAcessoPlantonistas(
+                            plantonistasPermissoes?.[emailMembroNorm]
+                          );
 
                           return (
                             <div
@@ -475,18 +716,18 @@ export default function TeamModal({
                                 <div className="flex flex-col gap-0.5">
                                   <button
                                     type="button"
-                                    disabled={idx === 0}
+                                    disabled={idx === 0 || salvando}
                                     onClick={() => moverOrdem(listaTurno, idx, -1)}
-                                    title="Mover para esquerda"
+                                    title="Mover para cima"
                                     className="p-0.5 text-blue-300/70 hover:text-white disabled:opacity-25"
                                   >
                                     <ArrowUp className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={idx === listaTurno.length - 1}
+                                    disabled={idx === listaTurno.length - 1 || salvando}
                                     onClick={() => moverOrdem(listaTurno, idx, 1)}
-                                    title="Mover para direita"
+                                    title="Mover para baixo"
                                     className="p-0.5 text-blue-300/70 hover:text-white disabled:opacity-25"
                                   >
                                     <ArrowDown className="w-3.5 h-3.5" />
@@ -511,13 +752,13 @@ export default function TeamModal({
                                     {isMasterAdmin && acessoPlantao !== 'nenhum' && (
                                       <span
                                         className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
-                                          acessoPlantao === 'gestao'
+                                          acessoPlantao === 'editar'
                                             ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
                                             : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40'
                                         }`}
                                       >
                                         <Clock className="w-2.5 h-2.5" />
-                                        Plantonistas: {acessoPlantao === 'gestao' ? 'Gestão' : 'Leitura'}
+                                        Plantonistas: {acessoPlantao === 'editar' ? 'Gestão' : 'Leitura'}
                                       </span>
                                     )}
                                     {bloqueado && (
@@ -533,16 +774,19 @@ export default function TeamModal({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {isMasterAdmin && acesso && onChangePlantonistasAccess && (
+                                {isMasterAdmin && acesso && onSavePlantonistasPermissoes && (
                                   <select
+                                    disabled={salvando}
                                     value={acessoPlantao}
-                                    onChange={(e) => onChangePlantonistasAccess(m.email, e.target.value)}
-                                    title="Permissão individual no módulo Plantonistas"
-                                    className="bg-[#060d1f] border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] text-amber-200 focus:outline-none focus:border-amber-400"
+                                    onChange={(e) =>
+                                      handleAlterarPermissaoPlantonistas(emailMembroNorm, e.target.value)
+                                    }
+                                    title="Permissão individual no módulo Plantonistas desta área"
+                                    className="bg-[#060d1f] border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] text-amber-200 focus:outline-none focus:border-amber-400 disabled:opacity-50"
                                   >
                                     <option value="nenhum">Plantonistas: Sem acesso</option>
-                                    <option value="visualizador">Plantonistas: Visualizador</option>
-                                    <option value="gestao">Plantonistas: Gestão/Edição</option>
+                                    <option value="visualizar">Plantonistas: Visualizador</option>
+                                    <option value="editar">Plantonistas: Gestão/Edição</option>
                                   </select>
                                 )}
 
@@ -556,29 +800,39 @@ export default function TeamModal({
                                     {!acesso.tokenUsado && (
                                       <button
                                         type="button"
-                                        onClick={() => onApproveAccess(m.email)}
-                                        className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold px-2 py-0.5 rounded transition"
+                                        disabled={salvando}
+                                        onClick={() =>
+                                          executarAcaoSegura(
+                                            () => onApproveAccess(emailMembroNorm),
+                                            `Acesso liberado para ${m.nome}.`
+                                          )
+                                        }
+                                        className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-semibold px-2 py-0.5 rounded transition"
                                       >
                                         Liberar
                                       </button>
                                     )}
                                     <button
                                       type="button"
-                                      onClick={() => copiarConvite(m.nome, m.email, acesso.token)}
+                                      onClick={() => copiarConvite(m.nome, emailMembroNorm, acesso.token)}
                                       title="Copiar convite"
                                       className="text-blue-300 hover:text-white ml-1"
                                     >
-                                      {copiadoEmail === m.email ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                                      {copiadoEmail === emailMembroNorm ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={salvando}
                                       onClick={() => {
                                         if (confirm(`Gerar novo Token de Acesso para ${m.nome}?`)) {
-                                          onRegenerateToken(m.email);
+                                          executarAcaoSegura(
+                                            () => onRegenerateToken(emailMembroNorm),
+                                            'Novo token gerado.'
+                                          );
                                         }
                                       }}
                                       title="Gerar novo token"
-                                      className="text-blue-300 hover:text-amber-300"
+                                      className="text-blue-300 hover:text-amber-300 disabled:opacity-50"
                                     >
                                       <RefreshCw className="w-3.5 h-3.5" />
                                     </button>
@@ -588,9 +842,15 @@ export default function TeamModal({
                                 {isMasterAdmin && acesso && (
                                   <button
                                     type="button"
-                                    onClick={() => onToggleBlock(m.email, !bloqueado)}
+                                    disabled={salvando}
+                                    onClick={() =>
+                                      executarAcaoSegura(
+                                        () => onToggleBlock(emailMembroNorm, !bloqueado),
+                                        bloqueado ? 'Acesso desbloqueado.' : 'Acesso bloqueado.'
+                                      )
+                                    }
                                     title={bloqueado ? 'Desbloquear acesso' : 'Bloquear acesso'}
-                                    className={`p-1.5 rounded-lg border text-xs ${
+                                    className={`p-1.5 rounded-lg border text-xs disabled:opacity-50 ${
                                       bloqueado
                                         ? 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30'
                                         : 'bg-amber-600/15 border-amber-500/30 text-amber-300 hover:bg-amber-600/30'
@@ -611,13 +871,27 @@ export default function TeamModal({
 
                                 <button
                                   type="button"
+                                  disabled={salvando}
                                   onClick={() => {
                                     if (confirm(`Excluir ${m.nome} desta escala?`)) {
-                                      onDeleteMember(m);
+                                      executarAcaoSegura(async () => {
+                                        await onDeleteMember(m);
+                                        if (
+                                          isMasterAdmin &&
+                                          onSavePlantonistasPermissoes &&
+                                          emailMembroNorm &&
+                                          plantonistasPermissoes?.[emailMembroNorm]
+                                        ) {
+                                          const proximoMapa = { ...plantonistasPermissoes };
+                                          delete proximoMapa[emailMembroNorm];
+                                          await onSavePlantonistasPermissoes(proximoMapa);
+                                        }
+                                        if (editandoId === m.id) limparFormulario();
+                                      }, 'Colaborador removido.');
                                     }
                                   }}
                                   title="Excluir colaborador"
-                                  className="p-1.5 text-blue-300 hover:text-rose-400 rounded-lg hover:bg-blue-900/50"
+                                  className="p-1.5 text-blue-300 hover:text-rose-400 rounded-lg hover:bg-blue-900/50 disabled:opacity-50"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
@@ -641,7 +915,7 @@ export default function TeamModal({
           <>
             <form onSubmit={handleSubmitVisualizador} className="p-5 bg-[#060d1f] border-b border-blue-900/60 space-y-3">
               <div className="p-3 rounded-xl bg-cyan-950/35 border border-cyan-500/35 text-[11px] text-cyan-100">
-                <strong>Controle de Autonomia (Exclusivo Master):</strong> cadastre perfis para visualização das escalas sem criar colunas na grade e defina individualmente o acesso ao painel <strong>Plantonistas</strong> (*Sem acesso*, *Visualizador* ou *Gestão/Edição*).
+                <strong>Controle de Autonomia (Exclusivo Master):</strong> cadastre perfis para visualização das escalas sem criar colunas na grade e defina individualmente o acesso ao painel <strong>Plantonistas</strong> de <strong>{areaAtual?.nome || 'NOC 24×7'}</strong> (<em>Sem acesso</em>, <em>Visualizador</em> ou <em>Gestão/Edição</em>).
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
@@ -690,9 +964,11 @@ export default function TeamModal({
                     onChange={(e) => setVisAreaId(e.target.value)}
                     className="w-full bg-[#0b1736] border border-blue-900/70 rounded-xl px-2.5 py-2 text-xs text-white"
                   >
-                    <option value={areaAtual?.id || AREA_PADRAO_ID}>
-                      {areaAtual?.nome || 'NOC 24×7'}
-                    </option>
+                    {listaAreasSelect.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.nome}
+                      </option>
+                    ))}
                     <option value="todas">Todas as Áreas</option>
                   </select>
                 </div>
@@ -710,15 +986,17 @@ export default function TeamModal({
                 </div>
 
                 <div className="md:col-span-4">
-                  <label className="block text-[11px] text-amber-200/90 mb-1">Acesso ao Painel Plantonistas</label>
+                  <label className="block text-[11px] text-amber-200/90 mb-1">
+                    Plantonistas ({areaAtual?.nome || 'Área Atual'})
+                  </label>
                   <select
                     value={visPlantonistasAcesso}
                     onChange={(e) => setVisPlantonistasAcesso(e.target.value)}
                     className="w-full bg-[#0b1736] border border-amber-500/40 rounded-xl px-2.5 py-2 text-xs text-amber-200"
                   >
                     <option value="nenhum">Sem acesso</option>
-                    <option value="visualizador">Visualizador (Leitura)</option>
-                    <option value="gestao">Gestão / Edição</option>
+                    <option value="visualizar">Visualizador (Leitura)</option>
+                    <option value="editar">Gestão / Edição</option>
                   </select>
                 </div>
               </div>
@@ -745,7 +1023,7 @@ export default function TeamModal({
                   <button
                     type="submit"
                     disabled={salvando}
-                    className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs py-2 px-4 rounded-xl transition"
+                    className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-slate-950 font-bold text-xs py-2 px-4 rounded-xl transition"
                   >
                     {editandoVisEmail ? <Check className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     {salvando
@@ -766,10 +1044,13 @@ export default function TeamModal({
               ) : (
                 <div className="divide-y divide-blue-900/50 border border-blue-900/60 rounded-xl overflow-hidden">
                   {perfisAcessoExternos.map((v) => {
+                    const emailVisNorm = v.email?.trim().toLowerCase() || '';
                     const bloqueado = Boolean(v.bloqueado);
                     const isGestaoDelegada = v.role === 'gestor';
-                    const emEdicao = editandoVisEmail === v.email;
-                    const acessoPlantao = normalizarAcessoPlantonistas(v.plantonistasAcesso);
+                    const emEdicao = editandoVisEmail === emailVisNorm;
+                    const acessoPlantao = normalizarAcessoPlantonistas(
+                      plantonistasPermissoes?.[emailVisNorm]
+                    );
                     const nomeAreaEscopo =
                       v.areaId === 'todas'
                         ? 'Todas as Áreas'
@@ -777,7 +1058,7 @@ export default function TeamModal({
 
                     return (
                       <div
-                        key={v.email}
+                        key={emailVisNorm}
                         className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${
                           emEdicao
                             ? 'bg-blue-900/40 ring-1 ring-inset ring-cyan-400/60'
@@ -794,7 +1075,7 @@ export default function TeamModal({
                                 : 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
                             }`}
                           >
-                            {String(v.nome || v.email).slice(0, 2).toUpperCase()}
+                            {String(v.nome || emailVisNorm).slice(0, 2).toUpperCase()}
                           </div>
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
@@ -814,13 +1095,13 @@ export default function TeamModal({
                               {acessoPlantao !== 'nenhum' && (
                                 <span
                                   className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
-                                    acessoPlantao === 'gestao'
+                                    acessoPlantao === 'editar'
                                       ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
                                       : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40'
                                   }`}
                                 >
                                   <Clock className="w-2.5 h-2.5" />
-                                  Plantonistas: {acessoPlantao === 'gestao' ? 'Gestão' : 'Leitura'}
+                                  Plantonistas: {acessoPlantao === 'editar' ? 'Gestão' : 'Leitura'}
                                 </span>
                               )}
                               {bloqueado && (
@@ -830,39 +1111,46 @@ export default function TeamModal({
                               )}
                             </div>
                             <div className="text-[11px] text-blue-200/70">
-                              {v.email} • {v.cargo || 'Observador'}
+                              {emailVisNorm} • {v.cargo || 'Observador'}
                             </div>
                           </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
                           {/* Seletor Individual do Módulo Plantonistas */}
-                          {onChangePlantonistasAccess && (
+                          {onSavePlantonistasPermissoes && (
                             <select
+                              disabled={salvando}
                               value={acessoPlantao}
-                              onChange={(e) => onChangePlantonistasAccess(v.email, e.target.value)}
-                              title="Permissão individual no módulo Plantonistas"
-                              className="bg-[#060d1f] border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] text-amber-200 focus:outline-none focus:border-amber-400"
+                              onChange={(e) =>
+                                handleAlterarPermissaoPlantonistas(emailVisNorm, e.target.value)
+                              }
+                              title="Permissão individual no módulo Plantonistas desta área"
+                              className="bg-[#060d1f] border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] text-amber-200 focus:outline-none focus:border-amber-400 disabled:opacity-50"
                             >
                               <option value="nenhum">Plantonistas: Sem acesso</option>
-                              <option value="visualizador">Plantonistas: Visualizador</option>
-                              <option value="gestao">Plantonistas: Gestão/Edição</option>
+                              <option value="visualizar">Plantonistas: Visualizador</option>
+                              <option value="editar">Plantonistas: Gestão/Edição</option>
                             </select>
                           )}
 
                           {/* Botão Exclusivo do Master para Promover para Gestão ou Reverter para Visualizador */}
                           <button
                             type="button"
+                            disabled={salvando}
                             onClick={() => {
                               const proximoRole = isGestaoDelegada ? 'visualizador' : 'gestor';
                               const msg = isGestaoDelegada
                                 ? `Reverter ${v.nome} para "Somente Visualização" (remover permissão de edição)?`
                                 : `Liberar acesso de "Gestão (Edição)" para ${v.nome} na área ${nomeAreaEscopo}?`;
                               if (confirm(msg)) {
-                                onChangeUserRole(v.email, proximoRole);
+                                executarAcaoSegura(
+                                  () => onChangeUserRole(emailVisNorm, proximoRole),
+                                  'Nível de acesso atualizado.'
+                                );
                               }
                             }}
-                            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition ${
+                            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition disabled:opacity-50 ${
                               isGestaoDelegada
                                 ? 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200'
                                 : 'bg-amber-600/25 hover:bg-amber-600 border-amber-400/50 text-amber-200 hover:text-white'
@@ -881,29 +1169,39 @@ export default function TeamModal({
                             {!v.tokenUsado && (
                               <button
                                 type="button"
-                                onClick={() => onApproveAccess(v.email)}
-                                className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold px-2 py-0.5 rounded transition"
+                                disabled={salvando}
+                                onClick={() =>
+                                  executarAcaoSegura(
+                                    () => onApproveAccess(emailVisNorm),
+                                    `Acesso liberado para ${v.nome}.`
+                                  )
+                                }
+                                className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-semibold px-2 py-0.5 rounded transition"
                               >
                                 Liberar
                               </button>
                             )}
                             <button
                               type="button"
-                              onClick={() => copiarConvite(v.nome, v.email, v.token)}
+                              onClick={() => copiarConvite(v.nome, emailVisNorm, v.token)}
                               title="Copiar convite"
                               className="text-blue-300 hover:text-white ml-1"
                             >
-                              {copiadoEmail === v.email ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                              {copiadoEmail === emailVisNorm ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                             </button>
                             <button
                               type="button"
+                              disabled={salvando}
                               onClick={() => {
                                 if (confirm(`Gerar novo Token para ${v.nome}?`)) {
-                                  onRegenerateToken(v.email);
+                                  executarAcaoSegura(
+                                    () => onRegenerateToken(emailVisNorm),
+                                    'Novo token gerado.'
+                                  );
                                 }
                               }}
                               title="Gerar novo token"
-                              className="text-blue-300 hover:text-amber-300"
+                              className="text-blue-300 hover:text-amber-300 disabled:opacity-50"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
                             </button>
@@ -911,9 +1209,15 @@ export default function TeamModal({
 
                           <button
                             type="button"
-                            onClick={() => onToggleBlock(v.email, !bloqueado)}
+                            disabled={salvando}
+                            onClick={() =>
+                              executarAcaoSegura(
+                                () => onToggleBlock(emailVisNorm, !bloqueado),
+                                bloqueado ? 'Acesso desbloqueado.' : 'Acesso bloqueado.'
+                              )
+                            }
                             title={bloqueado ? 'Desbloquear acesso' : 'Bloquear acesso'}
-                            className={`p-1.5 rounded-lg border text-xs ${
+                            className={`p-1.5 rounded-lg border text-xs disabled:opacity-50 ${
                               bloqueado
                                 ? 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30'
                                 : 'bg-amber-600/15 border-amber-500/30 text-amber-300 hover:bg-amber-600/30'
@@ -933,16 +1237,27 @@ export default function TeamModal({
 
                           <button
                             type="button"
+                            disabled={salvando}
                             onClick={() => {
                               if (confirm(`Remover completamente o acesso de ${v.nome}?`)) {
-                                onDeleteViewer(v.email);
-                                if (editandoVisEmail === v.email) {
-                                  limparFormularioVisualizador();
-                                }
+                                executarAcaoSegura(async () => {
+                                  await onDeleteViewer(emailVisNorm);
+                                  if (
+                                    onSavePlantonistasPermissoes &&
+                                    plantonistasPermissoes?.[emailVisNorm]
+                                  ) {
+                                    const proximoMapa = { ...plantonistasPermissoes };
+                                    delete proximoMapa[emailVisNorm];
+                                    await onSavePlantonistasPermissoes(proximoMapa);
+                                  }
+                                  if (editandoVisEmail === emailVisNorm) {
+                                    limparFormularioVisualizador();
+                                  }
+                                }, 'Perfil removido.');
                               }
                             }}
                             title="Remover perfil"
-                            className="p-1.5 text-blue-300 hover:text-rose-400 rounded-lg hover:bg-blue-900/50"
+                            className="p-1.5 text-blue-300 hover:text-rose-400 rounded-lg hover:bg-blue-900/50 disabled:opacity-50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

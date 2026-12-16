@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   collection,
   doc,
@@ -45,23 +45,60 @@ const WRITE_TIMEOUT_MS = 7000;                // Destrava UI caso o Firestore en
 const MAX_PERIODO_DIAS = 366;
 const BATCH_CHUNK_SIZE = 450;
 
-const CONFIG_PLANTONISTAS_PADRAO = {
-  titulo: 'PLANTONISTAS MICROSOFT CA',
-  legenda: 'P = PLANTÃO // O PLANTÃO INICIA ÀS 18:00 DE SEX E VAI ATÉ ÀS 07:00 DE SEG',
-};
-
 const ADMIN_EMAILS_NORM = ADMIN_EMAILS.map((e) => String(e).trim().toLowerCase());
 const ESCALAS_VALIDAS = new Set(ESCALAS_DISPONIVEIS.map((e) => e.id));
 const STATUS_VALIDOS = new Set(Object.keys(STATUS_CONFIG));
 const SAFE_ID_REGEX = /^[a-z0-9][a-z0-9-]{0,78}[a-z0-9]$|^[a-z0-9]$/i;
+const ANO_MES_REGEX = /^\d{4}-\d{2}$/;
+
+const PLANTONISTAS_EQUIPE_PADRAO = {
+  titulo: 'PLANTONISTAS MICROSOFT CA',
+  legenda: 'P = PLANTÃO // O PLANTÃO INICIA AS 18:00 DE SEX E VAI ATÉ AS 07:00 DE SEG',
+  membros: [
+    { id: 'wiberg-de-araujo-cardoso', nome: 'Wiberg de Araujo Cardoso', cargo: 'Rede' },
+    { id: 'adailton-oliveria-souza', nome: 'Adailton Oliveria Souza', cargo: 'Microsoft' },
+    { id: 'andre-luis-de-lima', nome: 'André Luis de Lima', cargo: 'Microsoft' },
+  ],
+};
+
+const PLANTONISTAS_PLANTOES_DEZ_2026 = {
+  'wiberg-de-araujo-cardoso_04': 'P',
+  'wiberg-de-araujo-cardoso_05': 'P',
+  'wiberg-de-araujo-cardoso_06': 'P',
+  'wiberg-de-araujo-cardoso_07': 'P',
+  'wiberg-de-araujo-cardoso_11': 'P',
+  'wiberg-de-araujo-cardoso_12': 'P',
+  'wiberg-de-araujo-cardoso_13': 'P',
+  'wiberg-de-araujo-cardoso_14': 'P',
+  'wiberg-de-araujo-cardoso_18': 'P',
+  'wiberg-de-araujo-cardoso_19': 'P',
+  'wiberg-de-araujo-cardoso_20': 'P',
+  'wiberg-de-araujo-cardoso_21': 'P',
+  'wiberg-de-araujo-cardoso_25': 'P',
+  'wiberg-de-araujo-cardoso_26': 'P',
+  'wiberg-de-araujo-cardoso_27': 'P',
+  'wiberg-de-araujo-cardoso_28': 'P',
+  'adailton-oliveria-souza_11': 'P',
+  'adailton-oliveria-souza_12': 'P',
+  'adailton-oliveria-souza_13': 'P',
+  'adailton-oliveria-souza_14': 'P',
+  'adailton-oliveria-souza_25': 'P',
+  'adailton-oliveria-souza_26': 'P',
+  'adailton-oliveria-souza_27': 'P',
+  'adailton-oliveria-souza_28': 'P',
+  'andre-luis-de-lima_04': 'P',
+  'andre-luis-de-lima_05': 'P',
+  'andre-luis-de-lima_06': 'P',
+  'andre-luis-de-lima_07': 'P',
+  'andre-luis-de-lima_18': 'P',
+  'andre-luis-de-lima_19': 'P',
+  'andre-luis-de-lima_20': 'P',
+  'andre-luis-de-lima_21': 'P',
+};
 
 function normalizarAreaId(areaId) {
   const val = String(areaId || '').trim().toLowerCase();
   return val || AREA_PADRAO_ID;
-}
-
-function normalizarAcessoPlantonistas(valor) {
-  return ['visualizador', 'gestao'].includes(valor) ? valor : 'nenhum';
 }
 
 function validarEmailFormato(email) {
@@ -138,6 +175,17 @@ function comTimeoutGravacao(promise, ms = WRITE_TIMEOUT_MS) {
   ]);
 }
 
+function criarSlugSeguro(texto) {
+  return String(texto || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 70);
+}
+
 async function executarOperacoesEmLotes(operacoes) {
   for (let i = 0; i < operacoes.length; i += BATCH_CHUNK_SIZE) {
     const fatia = operacoes.slice(i, i + BATCH_CHUNK_SIZE);
@@ -180,7 +228,6 @@ export function lerCacheAdminOffline() {
       fotoUrl: sanitizarUrlAvatar(parsed.fotoUrl),
       role: 'admin',
       areaId: 'todas',
-      plantonistasAcesso: 'gestao',
       savedAt: parsed.savedAt,
     };
   } catch {
@@ -205,9 +252,16 @@ export function useEscala(user) {
   const [feriadosBrutos, setFeriadosBrutos] = useState([]);
   const [registrosBancoBrutos, setRegistrosBancoBrutos] = useState({});
 
-  const [plantonistasBrutos, setPlantonistasBrutos] = useState([]);
-  const [registrosPlantaoBrutos, setRegistrosPlantaoBrutos] = useState({});
-  const [configPlantonistas, setConfigPlantonistas] = useState(CONFIG_PLANTONISTAS_PADRAO);
+  // Estados do módulo Plantonistas (isolados por área e carregados sob demanda)
+  const [plantonistasPermissoes, setPlantonistasPermissoes] = useState({});
+  const [plantonistasEquipe, setPlantonistasEquipe] = useState({
+    titulo: 'PLANTONISTAS MICROSOFT CA',
+    legenda: 'P = PLANTÃO // O PLANTÃO INICIA AS 18:00 DE SEX E VAI ATÉ AS 07:00 DE SEG',
+    membros: [],
+  });
+  const [plantonistasMeses, setPlantonistasMeses] = useState({});
+  const [plantonistasCarregando, setPlantonistasCarregando] = useState(false);
+  const plantonistasCacheRef = useRef({ areaId: AREA_PADRAO_ID, equipeOk: false, mesesOk: new Set() });
 
   const [perfilAtual, setPerfilAtual] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -232,13 +286,15 @@ export function useEscala(user) {
   const isDelegatedGestor = Boolean(!isMasterAdmin && perfilAtual?.role === 'gestor');
   const isAdmin = Boolean(isMasterAdmin || isDelegatedGestor);
 
-  const acessoPlantonistas = isMasterAdmin
-    ? 'gestao'
-    : normalizarAcessoPlantonistas(perfilAtual?.plantonistasAcesso);
-  const podeVerPlantonistas =
-    acessoPlantonistas === 'visualizador' || acessoPlantonistas === 'gestao';
+  // Permissão individual para o painel Plantonistas
+  const permissaoPlantonistas = isMasterAdmin
+    ? 'editar'
+    : plantonistasPermissoes[emailAtivo] || 'nenhum';
+  const podeAcessarPlantonistas = Boolean(
+    isMasterAdmin || permissaoPlantonistas === 'visualizar' || permissaoPlantonistas === 'editar'
+  );
   const podeEditarPlantonistas = Boolean(
-    acessoPlantonistas === 'gestao' && user && navigator.onLine
+    (isMasterAdmin || permissaoPlantonistas === 'editar') && user && navigator.onLine
   );
 
   const perfilEfetivo = useMemo(() => {
@@ -295,6 +351,17 @@ export function useEscala(user) {
     }
   }, [perfilEfetivo, isMasterAdmin, areasDisponiveisUsuario, areaAtualId]);
 
+  // Limpa cache em memória dos Plantonistas ao trocar de área
+  useEffect(() => {
+    plantonistasCacheRef.current = { areaId: areaAtualId, equipeOk: false, mesesOk: new Set() };
+    setPlantonistasEquipe({
+      titulo: 'PLANTONISTAS MICROSOFT CA',
+      legenda: 'P = PLANTÃO // O PLANTÃO INICIA AS 18:00 DE SEX E VAI ATÉ AS 07:00 DE SEG',
+      membros: [],
+    });
+    setPlantonistasMeses({});
+  }, [areaAtualId]);
+
   const areaAtual = useMemo(
     () => areas.find((a) => a.id === areaAtualId) || AREA_PADRAO_NOC,
     [areas, areaAtualId]
@@ -322,9 +389,14 @@ export function useEscala(user) {
     setBancoHorasVisivel(false);
     setFeriadosBrutos([]);
     setRegistrosBancoBrutos({});
-    setPlantonistasBrutos([]);
-    setRegistrosPlantaoBrutos({});
-    setConfigPlantonistas(CONFIG_PLANTONISTAS_PADRAO);
+    setPlantonistasPermissoes({});
+    setPlantonistasEquipe({
+      titulo: 'PLANTONISTAS MICROSOFT CA',
+      legenda: 'P = PLANTÃO // O PLANTÃO INICIA AS 18:00 DE SEX E VAI ATÉ AS 07:00 DE SEG',
+      membros: [],
+    });
+    setPlantonistasMeses({});
+    plantonistasCacheRef.current = { areaId: AREA_PADRAO_ID, equipeOk: false, mesesOk: new Set() };
   };
 
   useEffect(() => {
@@ -408,7 +480,6 @@ export function useEscala(user) {
         fotoUrl: sanitizarUrlAvatar(offlineAdmin.fotoUrl),
         role: 'admin',
         areaId: 'todas',
-        plantonistasAcesso: 'gestao',
         offlineMode: true,
       });
       return;
@@ -424,7 +495,6 @@ export function useEscala(user) {
         fotoUrl: sanitizarUrlAvatar(user.photoURL || ''),
         role: 'admin',
         areaId: 'todas',
-        plantonistasAcesso: 'gestao',
       };
       setPerfilAtual(perfilBase);
 
@@ -450,7 +520,6 @@ export function useEscala(user) {
             fotoUrl: sanitizarUrlAvatar(dados.fotoUrl || user.photoURL || ''),
             role: 'admin',
             areaId: 'todas',
-            plantonistasAcesso: 'gestao',
           };
           setPerfilAtual(atualizado);
           try {
@@ -522,7 +591,6 @@ export function useEscala(user) {
           fotoUrl: sanitizarUrlAvatar(dados.fotoUrl || user.photoURL || ''),
           role: roleNormalizado,
           areaId: areaUsuario,
-          plantonistasAcesso: normalizarAcessoPlantonistas(dados.plantonistasAcesso),
         });
       },
       (err) => {
@@ -659,6 +727,7 @@ export function useEscala(user) {
     };
   }, [usuarioAtivo, perfilEmailKey, perfilAreaKey, isMasterAdmin]);
 
+  // Config de visibilidade do Banco de Horas + Permissões individuais de Plantonistas (apenas 2 docs)
   useEffect(() => {
     if (!usuarioAtivo || !perfilEmailKey) return;
 
@@ -673,7 +742,27 @@ export function useEscala(user) {
       }
     );
 
-    return () => unsubConfigBanco();
+    const unsubConfigPlantonistas = onSnapshot(
+      doc(db, 'config_painel', `plantonistas_${areaAtualId}`),
+      (snap) => {
+        if (!snap.exists()) {
+          setPlantonistasPermissoes({});
+          return;
+        }
+        const rawPerms = snap.data()?.permissoes;
+        setPlantonistasPermissoes(
+          rawPerms && typeof rawPerms === 'object' && !Array.isArray(rawPerms) ? rawPerms : {}
+        );
+      },
+      () => {
+        setPlantonistasPermissoes({});
+      }
+    );
+
+    return () => {
+      unsubConfigBanco();
+      unsubConfigPlantonistas();
+    };
   }, [usuarioAtivo, perfilEmailKey, areaAtualId]);
 
   useEffect(() => {
@@ -726,76 +815,6 @@ export function useEscala(user) {
     };
   }, [usuarioAtivo, perfilEmailKey, perfilRoleKey, perfilAreaKey, isAdmin, isMasterAdmin, bancoHorasVisivel]);
 
-  // Listeners do módulo de Plantonistas (somente para quem tem acesso liberado)
-  useEffect(() => {
-    if (!usuarioAtivo || !perfilEmailKey || !podeVerPlantonistas) {
-      setPlantonistasBrutos([]);
-      setRegistrosPlantaoBrutos({});
-      setConfigPlantonistas(CONFIG_PLANTONISTAS_PADRAO);
-      return;
-    }
-
-    const acessoGlobal = isMasterAdmin || perfilAreaKey === 'todas';
-    const areaRestrita = normalizarAreaId(perfilAreaKey);
-
-    const qPlant = acessoGlobal
-      ? collection(db, 'plantonistas_equipe')
-      : query(collection(db, 'plantonistas_equipe'), where('areaId', '==', areaRestrita));
-
-    const unsubPlant = onSnapshot(
-      qPlant,
-      (snap) => {
-        setPlantonistasBrutos(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      () => {
-        setPlantonistasBrutos([]);
-      }
-    );
-
-    const qReg = acessoGlobal
-      ? collection(db, 'plantonistas_registros')
-      : query(collection(db, 'plantonistas_registros'), where('areaId', '==', areaRestrita));
-
-    const unsubReg = onSnapshot(
-      qReg,
-      (snap) => {
-        const mapa = {};
-        snap.docs.forEach((d) => {
-          mapa[d.id] = { id: d.id, ...d.data() };
-        });
-        setRegistrosPlantaoBrutos(mapa);
-      },
-      () => {
-        setRegistrosPlantaoBrutos({});
-      }
-    );
-
-    const docCfgId =
-      areaAtualId === AREA_PADRAO_ID ? 'plantonistas' : `plantonistas_${areaAtualId}`;
-    const unsubCfg = onSnapshot(
-      doc(db, 'config_painel', docCfgId),
-      (snap) => {
-        if (snap.exists()) {
-          setConfigPlantonistas({
-            titulo: snap.data().titulo || CONFIG_PLANTONISTAS_PADRAO.titulo,
-            legenda: snap.data().legenda || CONFIG_PLANTONISTAS_PADRAO.legenda,
-          });
-        } else {
-          setConfigPlantonistas(CONFIG_PLANTONISTAS_PADRAO);
-        }
-      },
-      () => {
-        setConfigPlantonistas(CONFIG_PLANTONISTAS_PADRAO);
-      }
-    );
-
-    return () => {
-      unsubPlant();
-      unsubReg();
-      unsubCfg();
-    };
-  }, [usuarioAtivo, perfilEmailKey, perfilAreaKey, isMasterAdmin, podeVerPlantonistas, areaAtualId]);
-
   const equipe = useMemo(
     () =>
       equipeBruta
@@ -837,28 +856,6 @@ export function useEscala(user) {
     });
     return mapa;
   }, [registrosBancoBrutos, areaAtualId]);
-
-  const plantonistas = useMemo(
-    () =>
-      plantonistasBrutos
-        .filter((p) => normalizarAreaId(p.areaId) === areaAtualId && p.ativo !== false)
-        .sort(
-          (a, b) =>
-            (Number(a.ordem) || 999) - (Number(b.ordem) || 999) ||
-            String(a.nome || '').localeCompare(String(b.nome || ''))
-        ),
-    [plantonistasBrutos, areaAtualId]
-  );
-
-  const registrosPlantaoMap = useMemo(() => {
-    const mapa = {};
-    Object.values(registrosPlantaoBrutos).forEach((val) => {
-      if (normalizarAreaId(val?.areaId) === areaAtualId && val?.plantonistaId && val?.data) {
-        mapa[`${val.plantonistaId}_${val.data}`] = val;
-      }
-    });
-    return mapa;
-  }, [registrosPlantaoBrutos, areaAtualId]);
 
   // Heartbeat de presença otimizado para 24x7 (envia apenas com aba ativa e respeita throttle)
   useEffect(() => {
@@ -960,9 +957,9 @@ export function useEscala(user) {
     }
   };
 
-  const exigirGestaoPlantonistas = () => {
-    if (!user || !navigator.onLine || acessoPlantonistas !== 'gestao') {
-      throw new Error('Operação restrita ao perfil Gestão/Edição do módulo Plantonistas.');
+  const exigirEditorPlantonistasOnline = () => {
+    if (!user || !navigator.onLine || !(isMasterAdmin || permissaoPlantonistas === 'editar')) {
+      throw new Error('Operação não autorizada: requer permissão de Gestão/Edição em Plantonistas.');
     }
   };
 
@@ -977,6 +974,215 @@ export function useEscala(user) {
       throw new Error(msg);
     }
   };
+
+  // --- OPERAÇÕES DO MÓDULO PLANTONISTAS ---
+
+  const carregarDadosPlantonistas = useCallback(
+    async (anoMes, forcar = false) => {
+      if (!usuarioAtivo || !podeAcessarPlantonistas || !ANO_MES_REGEX.test(String(anoMes || ''))) {
+        return;
+      }
+
+      const cache = plantonistasCacheRef.current;
+      const precisaEquipe = forcar || cache.areaId !== areaAtualId || !cache.equipeOk;
+      const precisaMes = forcar || cache.areaId !== areaAtualId || !cache.mesesOk.has(anoMes);
+
+      if (!precisaEquipe && !precisaMes) return;
+
+      setPlantonistasCarregando(true);
+      try {
+        const promessas = [];
+
+        if (precisaEquipe) {
+          promessas.push(
+            getDoc(doc(db, 'plantonistas_equipe', areaAtualId)).then((snap) => {
+              if (snap.exists()) {
+                const d = snap.data();
+                setPlantonistasEquipe({
+                  titulo: String(d.titulo || PLANTONISTAS_EQUIPE_PADRAO.titulo).slice(0, 100),
+                  legenda: String(d.legenda || PLANTONISTAS_EQUIPE_PADRAO.legenda).slice(0, 200),
+                  membros: Array.isArray(d.membros) ? d.membros : [],
+                });
+              } else {
+                setPlantonistasEquipe({
+                  titulo: PLANTONISTAS_EQUIPE_PADRAO.titulo,
+                  legenda: PLANTONISTAS_EQUIPE_PADRAO.legenda,
+                  membros: [],
+                });
+              }
+              plantonistasCacheRef.current.areaId = areaAtualId;
+              plantonistasCacheRef.current.equipeOk = true;
+            })
+          );
+        }
+
+        if (precisaMes) {
+          promessas.push(
+            getDoc(doc(db, 'plantonistas_escala', areaAtualId, 'meses', anoMes)).then((snap) => {
+              const plantoes = snap.exists() && snap.data()?.plantoes ? snap.data().plantoes : {};
+              setPlantonistasMeses((prev) => ({ ...prev, [anoMes]: plantoes }));
+              plantonistasCacheRef.current.areaId = areaAtualId;
+              plantonistasCacheRef.current.mesesOk.add(anoMes);
+            })
+          );
+        }
+
+        await Promise.all(promessas);
+      } catch (err) {
+        setErroFirebase(formatarErroFirestore(err, 'Falha ao carregar Plantonistas'));
+      } finally {
+        setPlantonistasCarregando(false);
+      }
+    },
+    [usuarioAtivo, podeAcessarPlantonistas, areaAtualId]
+  );
+
+  const salvarPermissoesPlantonistas = (mapaPermissoes) =>
+    executarComTratamento(async () => {
+      exigirMasterOnline();
+      const limpo = {};
+
+      if (mapaPermissoes && typeof mapaPermissoes === 'object') {
+        Object.entries(mapaPermissoes).forEach(([emailRaw, nivel]) => {
+          const emailNorm = String(emailRaw || '').trim().toLowerCase();
+          if (
+            validarEmailFormato(emailNorm) &&
+            !ADMIN_EMAILS_NORM.includes(emailNorm) &&
+            (nivel === 'visualizar' || nivel === 'editar')
+          ) {
+            limpo[emailNorm] = nivel;
+          }
+        });
+      }
+
+      await setDoc(doc(db, 'config_painel', `plantonistas_${areaAtualId}`), {
+        areaId: areaAtualId,
+        permissoes: limpo,
+        atualizadoPor: user.email,
+        atualizadoEm: serverTimestamp(),
+      });
+    });
+
+  const salvarConfigEquipePlantonistas = ({ titulo, legenda, membros }) =>
+    executarComTratamento(async () => {
+      exigirEditorPlantonistasOnline();
+
+      const tituloLimpo = String(titulo || PLANTONISTAS_EQUIPE_PADRAO.titulo).trim().slice(0, 100);
+      const legendaLimpa = String(legenda || PLANTONISTAS_EQUIPE_PADRAO.legenda).trim().slice(0, 200);
+      const idsVistos = new Set();
+      const membrosLimpos = [];
+
+      if (Array.isArray(membros)) {
+        membros.slice(0, 100).forEach((m) => {
+          const nome = String(m?.nome || '').trim().slice(0, 80);
+          if (!nome) return;
+          const cargo = String(m?.cargo || 'Geral').trim().slice(0, 60);
+          let id = m?.id && SAFE_ID_REGEX.test(m.id) ? String(m.id).toLowerCase() : criarSlugSeguro(nome);
+          if (!id || !SAFE_ID_REGEX.test(id)) id = `plantonista-${membrosLimpos.length + 1}`;
+          if (idsVistos.has(id)) return;
+          idsVistos.add(id);
+          membrosLimpos.push({ id, nome, cargo });
+        });
+      }
+
+      await setDoc(doc(db, 'plantonistas_equipe', areaAtualId), {
+        areaId: areaAtualId,
+        titulo: tituloLimpo,
+        legenda: legendaLimpa,
+        membros: membrosLimpos,
+        atualizadoPor: user.email,
+        atualizadoEm: serverTimestamp(),
+      });
+
+      setPlantonistasEquipe({
+        titulo: tituloLimpo,
+        legenda: legendaLimpa,
+        membros: membrosLimpos,
+      });
+      plantonistasCacheRef.current.equipeOk = true;
+    });
+
+  const salvarEscalaPlantonistasMes = (anoMes, novoMapaPlantoes) =>
+    executarComTratamento(async () => {
+      exigirEditorPlantonistasOnline();
+      if (!ANO_MES_REGEX.test(String(anoMes || ''))) {
+        throw new Error('Competência (Ano/Mês) inválida.');
+      }
+
+      const limpo = {};
+      if (novoMapaPlantoes && typeof novoMapaPlantoes === 'object') {
+        Object.entries(novoMapaPlantoes).forEach(([chave, val]) => {
+          if (/^[a-z0-9-]+_\d{2}$/i.test(chave) && val) {
+            limpo[chave] = typeof val === 'string' ? val.slice(0, 10) : 'P';
+          }
+        });
+      }
+
+      await setDoc(doc(db, 'plantonistas_escala', areaAtualId, 'meses', anoMes), {
+        areaId: areaAtualId,
+        anoMes,
+        plantoes: limpo,
+        atualizadoPor: user.email,
+        atualizadoEm: serverTimestamp(),
+      });
+
+      setPlantonistasMeses((prev) => ({ ...prev, [anoMes]: limpo }));
+      plantonistasCacheRef.current.mesesOk.add(anoMes);
+    });
+
+  const importarPlantonistasPadrao = (anoMes) =>
+    executarComTratamento(async () => {
+      exigirEditorPlantonistasOnline();
+      const targetMes = ANO_MES_REGEX.test(String(anoMes || '')) ? anoMes : '2026-12';
+
+      const operacoes = [
+        {
+          tipo: 'set',
+          ref: doc(db, 'plantonistas_equipe', areaAtualId),
+          dados: {
+            areaId: areaAtualId,
+            titulo: PLANTONISTAS_EQUIPE_PADRAO.titulo,
+            legenda: PLANTONISTAS_EQUIPE_PADRAO.legenda,
+            membros: PLANTONISTAS_EQUIPE_PADRAO.membros,
+            atualizadoPor: user.email,
+            atualizadoEm: serverTimestamp(),
+          },
+        },
+      ];
+
+      if (targetMes === '2026-12') {
+        operacoes.push({
+          tipo: 'set',
+          ref: doc(db, 'plantonistas_escala', areaAtualId, 'meses', '2026-12'),
+          dados: {
+            areaId: areaAtualId,
+            anoMes: '2026-12',
+            plantoes: PLANTONISTAS_PLANTOES_DEZ_2026,
+            atualizadoPor: user.email,
+            atualizadoEm: serverTimestamp(),
+          },
+        });
+      }
+
+      await executarOperacoesEmLotes(operacoes);
+
+      setPlantonistasEquipe({
+        titulo: PLANTONISTAS_EQUIPE_PADRAO.titulo,
+        legenda: PLANTONISTAS_EQUIPE_PADRAO.legenda,
+        membros: PLANTONISTAS_EQUIPE_PADRAO.membros,
+      });
+      plantonistasCacheRef.current.equipeOk = true;
+
+      if (targetMes === '2026-12') {
+        setPlantonistasMeses((prev) => ({
+          ...prev,
+          '2026-12': { ...PLANTONISTAS_PLANTOES_DEZ_2026 },
+        }));
+        plantonistasCacheRef.current.mesesOk.add('2026-12');
+      }
+    });
+
+  // --- SESSÃO E AUTENTICAÇÃO ---
 
   const iniciarSessaoOffline = (emailInformado) => {
     const cached = lerCacheAdminOffline();
@@ -1111,7 +1317,6 @@ export function useEscala(user) {
         fotoUrl: sanitizarUrlAvatar(dados.fotoUrl || ''),
         role: roleNormalizado,
         areaId: areaUsuario,
-        plantonistasAcesso: normalizarAcessoPlantonistas(dados.plantonistasAcesso),
       });
     } catch (err) {
       if (auth.currentUser) await signOut(auth);
@@ -1170,7 +1375,6 @@ export function useEscala(user) {
               fotoUrl: fotoLimpa,
               role: 'admin',
               areaId: 'todas',
-              plantonistasAcesso: 'gestao',
               bloqueado: false,
               tokenUsado: true,
             },
@@ -1201,11 +1405,7 @@ export function useEscala(user) {
       const id =
         dadosArea.id && SAFE_ID_REGEX.test(dadosArea.id)
           ? dadosArea.id
-          : nomeLimpo
-              .toLowerCase()
-              .normalize('NFD')
-              .replace(/[\u0300-\u036f]/g, '')
-              .replace(/[^a-z0-9]+/g, '-');
+          : criarSlugSeguro(nomeLimpo);
 
       if (!SAFE_ID_REGEX.test(id)) throw new Error('Identificador de área inválido.');
 
@@ -1216,11 +1416,7 @@ export function useEscala(user) {
             const tId =
               t.id && SAFE_ID_REGEX.test(t.id)
                 ? t.id
-                : `${label
-                    .toLowerCase()
-                    .normalize('NFD')
-                    .replace(/[\u0300-\u036f]/g, '')
-                    .replace(/[^a-z0-9]+/g, '-')}-${idx + 1}`;
+                : `${criarSlugSeguro(label)}-${idx + 1}`;
             return {
               id: tId,
               label,
@@ -1291,11 +1487,6 @@ export function useEscala(user) {
         if (usuariosAutorizados.some((u) => u.email === emailNorm)) {
           throw new Error('Já existe outro perfil cadastrado com este novo e-mail.');
         }
-        const perfilAnterior = usuariosAutorizados.find((u) => u.email === emailOriginal);
-        const acessoPlantaoFinal = dados.plantonistasAcesso
-          ? normalizarAcessoPlantonistas(dados.plantonistasAcesso)
-          : normalizarAcessoPlantonistas(perfilAnterior?.plantonistasAcesso);
-
         const operacoes = [
           { tipo: 'delete', ref: doc(db, 'usuarios_autorizados', emailOriginal) },
           { tipo: 'delete', ref: doc(db, 'presenca_online', emailOriginal) },
@@ -1306,10 +1497,9 @@ export function useEscala(user) {
               email: emailNorm,
               nome: nomeLimpo,
               cargo: cargoLimpo,
-              fotoUrl: sanitizarUrlAvatar(dados.fotoUrl || perfilAnterior?.fotoUrl || ''),
+              fotoUrl: sanitizarUrlAvatar(dados.fotoUrl || ''),
               role: roleEscolhido,
               areaId: areaDestino,
-              plantonistasAcesso: acessoPlantaoFinal,
               bloqueado: false,
               token: gerarTokenAcesso(),
               tokenUsado: false,
@@ -1322,9 +1512,6 @@ export function useEscala(user) {
       }
 
       const existente = usuariosAutorizados.find((u) => u.email === emailNorm);
-      const acessoPlantaoFinal = dados.plantonistasAcesso
-        ? normalizarAcessoPlantonistas(dados.plantonistasAcesso)
-        : normalizarAcessoPlantonistas(existente?.plantonistasAcesso);
 
       await setDoc(
         doc(db, 'usuarios_autorizados', emailNorm),
@@ -1335,7 +1522,6 @@ export function useEscala(user) {
           fotoUrl: sanitizarUrlAvatar(dados.fotoUrl || existente?.fotoUrl || ''),
           role: roleEscolhido,
           areaId: areaDestino,
-          plantonistasAcesso: acessoPlantaoFinal,
           bloqueado: existente?.bloqueado ?? false,
           token: existente?.token || gerarTokenAcesso(),
           tokenUsado: existente?.tokenUsado ?? false,
@@ -1361,19 +1547,6 @@ export function useEscala(user) {
       });
     });
 
-  const alterarAcessoPlantonistas = (email, nivel) =>
-    executarComTratamento(async () => {
-      exigirMasterOnline();
-      const emailNorm = String(email || '').trim().toLowerCase();
-      if (!emailNorm || ADMIN_EMAILS_NORM.includes(emailNorm)) {
-        throw new Error('A conta Master sempre possui Gestão/Edição em Plantonistas.');
-      }
-      await updateDoc(doc(db, 'usuarios_autorizados', emailNorm), {
-        plantonistasAcesso: normalizarAcessoPlantonistas(nivel),
-        atualizadoEm: serverTimestamp(),
-      });
-    });
-
   const removerPerfilAcesso = (email) =>
     executarComTratamento(async () => {
       exigirMasterOnline();
@@ -1384,143 +1557,6 @@ export function useEscala(user) {
         { tipo: 'delete', ref: doc(db, 'presenca_online', emailNorm) },
       ];
       await executarOperacoesEmLotes(operacoes);
-    });
-
-  // --- OPERAÇÕES DO MÓDULO PLANTONISTAS ---
-
-  const salvarPlantonista = (dados) =>
-    executarComTratamento(async () => {
-      exigirGestaoPlantonistas();
-      const nomeLimpo = String(dados.nome || '').trim().slice(0, 80);
-      if (!nomeLimpo) throw new Error('Informe o nome do colaborador plantonista.');
-
-      const slug = nomeLimpo
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '');
-
-      const id =
-        dados.id && SAFE_ID_REGEX.test(dados.id)
-          ? dados.id
-          : areaAtualId === AREA_PADRAO_ID
-          ? `plt-${slug}`
-          : `plt-${areaAtualId}-${slug}`;
-
-      if (!SAFE_ID_REGEX.test(id)) throw new Error('Identificador de plantonista inválido.');
-
-      await setDoc(
-        doc(db, 'plantonistas_equipe', id),
-        {
-          areaId: areaAtualId,
-          nome: nomeLimpo,
-          cargo: String(dados.cargo || 'Microsoft').trim().slice(0, 60),
-          ordem: Math.min(200, Math.max(1, Number(dados.ordem) || 1)),
-          ativo: true,
-          atualizadoPor: user.email,
-          atualizadoEm: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    });
-
-  const removerPlantonista = (plantonistaId) =>
-    executarComTratamento(async () => {
-      exigirGestaoPlantonistas();
-      if (!SAFE_ID_REGEX.test(String(plantonistaId || ''))) {
-        throw new Error('Identificador de plantonista inválido.');
-      }
-
-      const operacoes = [
-        { tipo: 'delete', ref: doc(db, 'plantonistas_equipe', plantonistaId) },
-      ];
-
-      Object.values(registrosPlantaoMap).forEach((reg) => {
-        if (reg.plantonistaId === plantonistaId && reg.id) {
-          operacoes.push({
-            tipo: 'delete',
-            ref: doc(db, 'plantonistas_registros', reg.id),
-          });
-        }
-      });
-
-      await executarOperacoesEmLotes(operacoes);
-    });
-
-  const salvarRegistroPlantao = (payload) =>
-    executarComTratamento(async () => {
-      exigirGestaoPlantonistas();
-      const { plantonistaId, colaborador, cargo, status, obs, datas } = payload || {};
-      if (!SAFE_ID_REGEX.test(String(plantonistaId || ''))) {
-        throw new Error('Plantonista inválido.');
-      }
-      if (!Array.isArray(datas) || datas.length === 0) {
-        throw new Error('Selecione ao menos uma data no calendário.');
-      }
-
-      const operacoes = datas
-        .slice(0, 31)
-        .filter((d) => validarDataISO(d?.iso))
-        .map((d) => ({
-          tipo: 'set',
-          ref: doc(db, 'plantonistas_registros', `${areaAtualId}_${plantonistaId}_${d.iso}`),
-          dados: {
-            areaId: areaAtualId,
-            plantonistaId,
-            colaborador: String(colaborador || '').trim().slice(0, 80),
-            cargo: String(cargo || '').trim().slice(0, 60),
-            data: d.iso,
-            dia: Number(d.dia),
-            mes: Number(d.mes),
-            ano: Number(d.ano),
-            diaSemana: String(d.diaSemana || '').trim().slice(0, 30),
-            status: String(status || 'P').trim().slice(0, 10),
-            obs: String(obs || '').trim().slice(0, 160),
-            atualizadoPor: user.email,
-            atualizadoEm: serverTimestamp(),
-          },
-        }));
-
-      if (operacoes.length === 0) throw new Error('Nenhuma data válida informada.');
-      await executarOperacoesEmLotes(operacoes);
-    });
-
-  const removerRegistroPlantao = (plantonistaId, datasISO = []) =>
-    executarComTratamento(async () => {
-      exigirGestaoPlantonistas();
-      if (!SAFE_ID_REGEX.test(String(plantonistaId || ''))) {
-        throw new Error('Plantonista inválido.');
-      }
-
-      const operacoes = (Array.isArray(datasISO) ? datasISO : [])
-        .filter((iso) => validarDataISO(iso))
-        .map((iso) => ({
-          tipo: 'delete',
-          ref: doc(db, 'plantonistas_registros', `${areaAtualId}_${plantonistaId}_${iso}`),
-        }));
-
-      if (operacoes.length > 0) {
-        await executarOperacoesEmLotes(operacoes);
-      }
-    });
-
-  const salvarConfigPlantonistas = (cfg) =>
-    executarComTratamento(async () => {
-      exigirGestaoPlantonistas();
-      const docCfgId =
-        areaAtualId === AREA_PADRAO_ID ? 'plantonistas' : `plantonistas_${areaAtualId}`;
-      await setDoc(
-        doc(db, 'config_painel', docCfgId),
-        {
-          areaId: areaAtualId,
-          titulo: String(cfg?.titulo || CONFIG_PLANTONISTAS_PADRAO.titulo).trim().slice(0, 100),
-          legenda: String(cfg?.legenda || CONFIG_PLANTONISTAS_PADRAO.legenda).trim().slice(0, 200),
-          atualizadoPor: user.email,
-          atualizadoEm: serverTimestamp(),
-        },
-        { merge: true }
-      );
     });
 
   // --- OPERAÇÕES DO BANCO DE HORAS ---
@@ -1827,12 +1863,7 @@ export function useEscala(user) {
       const nomeLimpo = String(membro.nome || '').trim().slice(0, 80);
       if (!nomeLimpo) throw new Error('O nome do colaborador é obrigatório.');
 
-      const baseSlug = nomeLimpo
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-');
-
+      const baseSlug = criarSlugSeguro(nomeLimpo);
       const id =
         membro.id ||
         (areaAtualId === AREA_PADRAO_ID ? baseSlug : `${areaAtualId}-${baseSlug}`);
@@ -1855,9 +1886,6 @@ export function useEscala(user) {
       const operacoes = [];
       const anterior = equipe.find((m) => m.id === id);
       const emailAnterior = String(anterior?.email || '').trim().toLowerCase();
-      const usuarioAnterior = emailAnterior
-        ? usuariosAutorizados.find((u) => u.email === emailAnterior)
-        : null;
 
       if (isMasterAdmin && emailAnterior && emailAnterior !== emailNorm && !ADMIN_EMAILS_NORM.includes(emailAnterior)) {
         operacoes.push({
@@ -1901,9 +1929,6 @@ export function useEscala(user) {
             analistaId: id,
             areaId: areaAtualId,
             role: existente?.role === 'gestor' ? 'gestor' : 'analista',
-            plantonistasAcesso: normalizarAcessoPlantonistas(
-              existente?.plantonistasAcesso || usuarioAnterior?.plantonistasAcesso
-            ),
             bloqueado: existente?.bloqueado ?? false,
             token: existente?.token || gerarTokenAcesso(),
             tokenUsado: existente?.tokenUsado ?? false,
@@ -2088,12 +2113,20 @@ export function useEscala(user) {
     bancoHorasVisivel,
     feriadosBanco,
     registrosBancoHoras,
-    acessoPlantonistas,
-    podeVerPlantonistas,
+    // Módulo Plantonistas
+    plantonistasPermissoes,
+    permissaoPlantonistas,
+    podeAcessarPlantonistas,
     podeEditarPlantonistas,
-    plantonistas,
-    registrosPlantaoMap,
-    configPlantonistas,
+    plantonistasEquipe,
+    plantonistasMeses,
+    plantonistasCarregando,
+    carregarDadosPlantonistas,
+    salvarPermissoesPlantonistas,
+    salvarConfigEquipePlantonistas,
+    salvarEscalaPlantonistasMes,
+    importarPlantonistasPadrao,
+    // Estado geral e ações
     loading,
     erroAcesso,
     erroFirebase,
@@ -2105,13 +2138,7 @@ export function useEscala(user) {
     atualizarFotoPropria,
     salvarPerfilVisualizador,
     alterarRolePerfil,
-    alterarAcessoPlantonistas,
     removerPerfilAcesso,
-    salvarPlantonista,
-    removerPlantonista,
-    salvarRegistroPlantao,
-    removerRegistroPlantao,
-    salvarConfigPlantonistas,
     alternarVisibilidadeBancoHoras,
     salvarFeriadoBanco,
     removerFeriadoBanco,
