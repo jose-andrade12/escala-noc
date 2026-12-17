@@ -12,7 +12,7 @@ import {
 } from 'firebase/firestore';
 
 const firebaseConfig = {
-apiKey: "AIzaSyCeufQZcg-3b6YfOm0MGoBjGl-9bVQ9lj8",
+  apiKey: "AIzaSyCeufQZcg-3b6YfOm0MGoBjGl-9bVQ9lj8",
   authDomain: "escala-noc-4x2.firebaseapp.com",
   projectId: "escala-noc-4x2",
   storageBucket: "escala-noc-4x2.firebasestorage.app",
@@ -37,4 +37,5 @@ export const db = initializeFirestore(app, {
 
 export const ADMIN_EMAILS = [
   "rss.andrade@gmail.com",
+  "barreto.andrade@outlook.com",
 ];

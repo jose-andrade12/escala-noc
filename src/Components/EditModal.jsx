@@ -4,21 +4,23 @@ import { STATUS_CONFIG, formatDateBR } from '../utils/scheduleEngine';
 
 const LISTA_STATUS = Object.keys(STATUS_CONFIG);
 
-function executarComLimiteTempo(promise, ms = 6000) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(
-        () =>
-          reject(
-            new Error(
-              'Tempo limite excedido ao gravar no Firestore. Verifique se a cota diária gratuita foi atingida ou sua conexão.'
-            )
-          ),
-        ms
-      )
-    ),
-  ]);
+function executarComLimiteTempo(promise, ms = 8000) {
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(
+      () =>
+        reject(
+          new Error(
+            'Tempo limite excedido ao gravar no Firestore. Verifique se a cota diária gratuita foi atingida ou sua conexão.'
+          )
+        ),
+      ms
+    );
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    clearTimeout(timerId);
+  });
 }
 
 export default function EditModal({
@@ -31,6 +33,8 @@ export default function EditModal({
   onStartSequence4x2,
 }) {
   const isLote = alvo?.modo === 'lote';
+  const escalaAlvo = alvo?.analista?.escala || '4x2';
+  const mostrarBlocoCiclo = !isLote && escalaAlvo !== '5x2';
 
   const [analistaId, setAnalistaId] = useState(
     alvo?.analista?.id || equipe[0]?.id || ''
@@ -62,6 +66,10 @@ export default function EditModal({
   const handleSalvarLote = async (e) => {
     e.preventDefault();
     if (!analistaId || !dataInicio || !dataFim || salvando) return;
+    if (dataFim < dataInicio) {
+      setErroModal('A data final não pode ser anterior à data inicial.');
+      return;
+    }
     setErroModal('');
     setSalvando(true);
     try {
@@ -106,6 +114,30 @@ export default function EditModal({
     }
   };
 
+  const renderGradeStatus = () => (
+    <div className="grid grid-cols-2 gap-2">
+      {LISTA_STATUS.map((st) => {
+        const dotClass = STATUS_CONFIG[st]?.dot || 'bg-slate-400';
+        const selecionado = status === st;
+        return (
+          <button
+            type="button"
+            key={st}
+            onClick={() => setStatus(st)}
+            className={`last:odd:col-span-2 flex items-center gap-2 px-3 py-2 rounded-xl border text-left font-medium transition ${
+              selecionado
+                ? 'bg-blue-600/35 border-cyan-400 text-white'
+                : 'bg-[#060d1f] border-blue-900/70 text-blue-200/80 hover:border-blue-700'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+            <span className="truncate">{st}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-[#0b1736] border border-blue-800/80 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
@@ -114,7 +146,7 @@ export default function EditModal({
           <h3 className="text-base font-bold text-white">
             {isLote
               ? 'Lançar Férias / Ausência em Período'
-              : `${alvo.analista?.nome} — ${formatDateBR(alvo.data)}`}
+              : `${alvo?.analista?.nome || 'Colaborador'} — ${formatDateBR(alvo?.data)}`}
           </h3>
           <button
             type="button"
@@ -158,7 +190,13 @@ export default function EditModal({
                   type="date"
                   required
                   value={dataInicio}
-                  onChange={(e) => setDataInicio(e.target.value)}
+                  onChange={(e) => {
+                    const novaData = e.target.value;
+                    setDataInicio(novaData);
+                    if (dataFim && novaData > dataFim) {
+                      setDataFim(novaData);
+                    }
+                  }}
                   className="w-full bg-[#060d1f] border border-blue-800 rounded-xl px-3 py-2 text-white"
                 />
               </div>
@@ -167,6 +205,7 @@ export default function EditModal({
                 <input
                   type="date"
                   required
+                  min={dataInicio || undefined}
                   value={dataFim}
                   onChange={(e) => setDataFim(e.target.value)}
                   className="w-full bg-[#060d1f] border border-blue-800 rounded-xl px-3 py-2 text-white"
@@ -176,29 +215,19 @@ export default function EditModal({
 
             <div>
               <label className="block text-blue-200/80 mb-1.5">Status do Período</label>
-              <div className="grid grid-cols-2 gap-2">
-                {LISTA_STATUS.map((st) => (
-                  <button
-                    type="button"
-                    key={st}
-                    onClick={() => setStatus(st)}
-                    className={`px-3 py-2 rounded-xl border text-left font-medium transition ${
-                      status === st
-                        ? 'bg-blue-600/35 border-cyan-400 text-white'
-                        : 'bg-[#060d1f] border-blue-900/70 text-blue-200/80 hover:border-blue-700'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
+              {renderGradeStatus()}
             </div>
 
             <div>
               <label className="block text-blue-200/80 mb-1">Observação (opcional)</label>
               <input
                 type="text"
-                placeholder="Ex: Férias anuais programadas"
+                maxLength={200}
+                placeholder={
+                  status === 'Feriado'
+                    ? 'Ex: Recesso / Feriado prolongado'
+                    : 'Ex: Férias anuais programadas'
+                }
                 value={obs}
                 onChange={(e) => setObs(e.target.value)}
                 className="w-full bg-[#060d1f] border border-blue-800 rounded-xl px-3 py-2 text-white"
@@ -216,7 +245,7 @@ export default function EditModal({
               </button>
               <button
                 type="submit"
-                disabled={salvando}
+                disabled={salvando || !analistaId}
                 className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-xl transition"
               >
                 <Save className="w-4 h-4" />
@@ -226,40 +255,38 @@ export default function EditModal({
           </form>
         ) : (
           <form onSubmit={handleSalvarUnico} className="p-5 space-y-4 text-xs">
-            {/* Bloco Reiniciar Sequência */}
-            <div className="bg-[#060d1f] border border-blue-900/70 rounded-xl p-3 space-y-2">
-              <p className="text-[11px] text-blue-200/80">
-                Deseja iniciar o ciclo de <strong>4 dias trabalhados + Folga + DSR</strong> a partir desta data?
-              </p>
-              <button
-                type="button"
-                disabled={salvando}
-                onClick={handleIniciarSequencia}
-                className="w-full flex items-center justify-center gap-1.5 bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-200 font-semibold py-2 px-3 rounded-lg transition disabled:opacity-50"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Iniciar Sequência 4×2 (Dia 1 de 4) Aqui
-              </button>
-            </div>
+            {/* Bloco Reiniciar Sequência (exibido apenas para escalas cíclicas) */}
+            {mostrarBlocoCiclo && (
+              <div className="bg-[#060d1f] border border-blue-900/70 rounded-xl p-3 space-y-2">
+                <p className="text-[11px] text-blue-200/80">
+                  {escalaAlvo === '4x2' ? (
+                    <>
+                      Deseja iniciar o ciclo de <strong>4 dias trabalhados + Folga + DSR</strong> a partir desta data?
+                    </>
+                  ) : (
+                    <>
+                      Deseja reiniciar o ciclo da escala <strong>{escalaAlvo}</strong> a partir desta data?
+                    </>
+                  )}
+                </p>
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={handleIniciarSequencia}
+                  className="w-full flex items-center justify-center gap-1.5 bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-200 font-semibold py-2 px-3 rounded-lg transition disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {escalaAlvo === '4x2'
+                    ? 'Iniciar Sequência 4×2 (Dia 1 de 4) Aqui'
+                    : `Iniciar Ciclo ${escalaAlvo} (Dia 1) Aqui`}
+                </button>
+              </div>
+            )}
 
             {/* Grade de Status */}
             <div>
               <label className="block text-blue-200/80 mb-1.5">Status na Escala</label>
-              <div className="grid grid-cols-2 gap-2">
-                {LISTA_STATUS.map((st) => (
-                  <button
-                    type="button"
-                    key={st}
-                    onClick={() => setStatus(st)}
-                    className={`px-3 py-2 rounded-xl border text-left font-medium transition ${
-                      status === st
-                        ? 'bg-blue-600/35 border-cyan-400 text-white'
-                        : 'bg-[#060d1f] border-blue-900/70 text-blue-200/80 hover:border-blue-700'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
+              {renderGradeStatus()}
             </div>
 
             {/* Observação */}
@@ -267,7 +294,12 @@ export default function EditModal({
               <label className="block text-blue-200/80 mb-1">Observação (opcional)</label>
               <input
                 type="text"
-                placeholder="Ex: Compensando o feriado de Natal"
+                maxLength={200}
+                placeholder={
+                  status === 'Feriado'
+                    ? 'Ex: Confraternização Universal (Ano Novo)'
+                    : 'Ex: Compensando o feriado de Natal'
+                }
                 value={obs}
                 onChange={(e) => setObs(e.target.value)}
                 className="w-full bg-[#060d1f] border border-blue-800 rounded-xl px-3 py-2 text-white"
@@ -276,7 +308,7 @@ export default function EditModal({
 
             {/* Botões de Ação */}
             <div className="pt-3 border-t border-blue-900/60 flex items-center justify-between gap-2">
-              {alvo.manual ? (
+              {alvo?.manual ? (
                 <button
                   type="button"
                   disabled={salvando}

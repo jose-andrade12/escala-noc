@@ -110,6 +110,7 @@ export const STATUS_CONFIG = {
   Férias:        { badge: 'bg-lime-500/20 text-lime-300 border-lime-500/40 font-semibold', dot: 'bg-lime-400', ativo: false, destaque: true },
   Compensando:   { badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40', dot: 'bg-amber-400', ativo: false },
   'Em Processo': { badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40', dot: 'bg-orange-400', ativo: false },
+  Feriado:       { badge: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40', dot: 'bg-fuchsia-400', ativo: false },
 };
 
 export function parseLocalDate(dateStr) {

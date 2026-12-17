@@ -42,8 +42,14 @@ const PRESENCE_HEARTBEAT_MS = 10 * 60 * 1000; // 10 min (preserva cota diária e
 const PRESENCE_THROTTLE_MS = 5 * 60 * 1000;   // Intervalo mínimo de 5 min ao alternar abas
 const PRESENCE_TIMEOUT_MS = 25 * 60 * 1000;   // Mantém status ativo por até 25 min
 const WRITE_TIMEOUT_MS = 7000;                // Destrava UI caso o Firestore enfileire por cota/rede
+const BATCH_WRITE_TIMEOUT_MS = 25000;         // Folga para operações com múltiplos batches sequenciais
 const MAX_PERIODO_DIAS = 366;
+const MAX_PLANTAO_ENTRADAS = 3500;
 const BATCH_CHUNK_SIZE = 450;
+
+const TITULO_PLANTONISTAS_INICIAL = 'ESCALA DE PLANTONISTAS';
+const LEGENDA_PLANTONISTAS_INICIAL =
+  'P = PLANTÃO // INÍCIO ÀS 18:00 DE SEXTA ATÉ ÀS 07:00 DE SEGUNDA';
 
 const ADMIN_EMAILS_NORM = ADMIN_EMAILS.map((e) => String(e).trim().toLowerCase());
 const ESCALAS_VALIDAS = new Set(ESCALAS_DISPONIVEIS.map((e) => e.id));
@@ -160,19 +166,21 @@ function formatarErroFirestore(err, contexto) {
 }
 
 function comTimeoutGravacao(promise, ms = WRITE_TIMEOUT_MS) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(
-        () =>
-          reject({
-            code: 'resource-exhausted',
-            message: 'Tempo limite excedido ao gravar no Firestore.',
-          }),
-        ms
-      )
-    ),
-  ]);
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(
+      () =>
+        reject({
+          code: 'resource-exhausted',
+          message: 'Tempo limite excedido ao gravar no Firestore.',
+        }),
+      ms
+    );
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    clearTimeout(timerId);
+  });
 }
 
 function criarSlugSeguro(texto) {
@@ -255,8 +263,8 @@ export function useEscala(user) {
   // Estados do módulo Plantonistas (isolados por área e carregados sob demanda)
   const [plantonistasPermissoes, setPlantonistasPermissoes] = useState({});
   const [plantonistasEquipe, setPlantonistasEquipe] = useState({
-    titulo: 'PLANTONISTAS MICROSOFT CA',
-    legenda: 'P = PLANTÃO // O PLANTÃO INICIA AS 18:00 DE SEX E VAI ATÉ AS 07:00 DE SEG',
+    titulo: TITULO_PLANTONISTAS_INICIAL,
+    legenda: LEGENDA_PLANTONISTAS_INICIAL,
     membros: [],
   });
   const [plantonistasMeses, setPlantonistasMeses] = useState({});
@@ -355,8 +363,8 @@ export function useEscala(user) {
   useEffect(() => {
     plantonistasCacheRef.current = { areaId: areaAtualId, equipeOk: false, mesesOk: new Set() };
     setPlantonistasEquipe({
-      titulo: 'PLANTONISTAS MICROSOFT CA',
-      legenda: 'P = PLANTÃO // O PLANTÃO INICIA AS 18:00 DE SEX E VAI ATÉ AS 07:00 DE SEG',
+      titulo: TITULO_PLANTONISTAS_INICIAL,
+      legenda: LEGENDA_PLANTONISTAS_INICIAL,
       membros: [],
     });
     setPlantonistasMeses({});
@@ -391,8 +399,8 @@ export function useEscala(user) {
     setRegistrosBancoBrutos({});
     setPlantonistasPermissoes({});
     setPlantonistasEquipe({
-      titulo: 'PLANTONISTAS MICROSOFT CA',
-      legenda: 'P = PLANTÃO // O PLANTÃO INICIA AS 18:00 DE SEX E VAI ATÉ AS 07:00 DE SEG',
+      titulo: TITULO_PLANTONISTAS_INICIAL,
+      legenda: LEGENDA_PLANTONISTAS_INICIAL,
       membros: [],
     });
     setPlantonistasMeses({});
@@ -774,12 +782,12 @@ export function useEscala(user) {
       return;
     }
 
-    const acessoGlobal = isMasterAdmin || perfilAreaKey === 'todas';
-    const areaRestrita = normalizarAreaId(perfilAreaKey);
+    const acessoGlobal = isMasterAdmin || (isAdmin && perfilAreaKey === 'todas');
+    const areaConsulta = isAdmin ? normalizarAreaId(perfilAreaKey) : areaAtualId;
 
     const qFeriados = acessoGlobal
       ? collection(db, 'banco_horas_feriados')
-      : query(collection(db, 'banco_horas_feriados'), where('areaId', '==', areaRestrita));
+      : query(collection(db, 'banco_horas_feriados'), where('areaId', '==', areaConsulta));
 
     const unsubFeriados = onSnapshot(
       qFeriados,
@@ -793,7 +801,7 @@ export function useEscala(user) {
 
     const qRegistros = acessoGlobal
       ? collection(db, 'banco_horas_registros')
-      : query(collection(db, 'banco_horas_registros'), where('areaId', '==', areaRestrita));
+      : query(collection(db, 'banco_horas_registros'), where('areaId', '==', areaConsulta));
 
     const unsubRegistros = onSnapshot(
       qRegistros,
@@ -813,7 +821,7 @@ export function useEscala(user) {
       unsubFeriados();
       unsubRegistros();
     };
-  }, [usuarioAtivo, perfilEmailKey, perfilRoleKey, perfilAreaKey, isAdmin, isMasterAdmin, bancoHorasVisivel]);
+  }, [usuarioAtivo, perfilEmailKey, perfilRoleKey, perfilAreaKey, isAdmin, isMasterAdmin, bancoHorasVisivel, areaAtualId]);
 
   const equipe = useMemo(
     () =>
@@ -963,10 +971,10 @@ export function useEscala(user) {
     }
   };
 
-  const executarComTratamento = async (acao) => {
+  const executarComTratamento = async (acao, timeoutMs = WRITE_TIMEOUT_MS) => {
     try {
       setErroFirebase('');
-      await comTimeoutGravacao(acao());
+      await comTimeoutGravacao(acao(), timeoutMs);
     } catch (err) {
       console.error(err);
       const msg = formatarErroFirestore(err, 'Operação bloqueada');
@@ -999,14 +1007,14 @@ export function useEscala(user) {
               if (snap.exists()) {
                 const d = snap.data();
                 setPlantonistasEquipe({
-                  titulo: String(d.titulo || PLANTONISTAS_EQUIPE_PADRAO.titulo).slice(0, 100),
-                  legenda: String(d.legenda || PLANTONISTAS_EQUIPE_PADRAO.legenda).slice(0, 200),
+                  titulo: String(d.titulo || TITULO_PLANTONISTAS_INICIAL).slice(0, 100),
+                  legenda: String(d.legenda || LEGENDA_PLANTONISTAS_INICIAL).slice(0, 200),
                   membros: Array.isArray(d.membros) ? d.membros : [],
                 });
               } else {
                 setPlantonistasEquipe({
-                  titulo: PLANTONISTAS_EQUIPE_PADRAO.titulo,
-                  legenda: PLANTONISTAS_EQUIPE_PADRAO.legenda,
+                  titulo: TITULO_PLANTONISTAS_INICIAL,
+                  legenda: LEGENDA_PLANTONISTAS_INICIAL,
                   membros: [],
                 });
               }
@@ -1067,8 +1075,8 @@ export function useEscala(user) {
     executarComTratamento(async () => {
       exigirEditorPlantonistasOnline();
 
-      const tituloLimpo = String(titulo || PLANTONISTAS_EQUIPE_PADRAO.titulo).trim().slice(0, 100);
-      const legendaLimpa = String(legenda || PLANTONISTAS_EQUIPE_PADRAO.legenda).trim().slice(0, 200);
+      const tituloLimpo = String(titulo || TITULO_PLANTONISTAS_INICIAL).trim().slice(0, 100);
+      const legendaLimpa = String(legenda || LEGENDA_PLANTONISTAS_INICIAL).trim().slice(0, 200);
       const idsVistos = new Set();
       const membrosLimpos = [];
 
@@ -1116,6 +1124,10 @@ export function useEscala(user) {
             limpo[chave] = typeof val === 'string' ? val.slice(0, 10) : 'P';
           }
         });
+      }
+
+      if (Object.keys(limpo).length > MAX_PLANTAO_ENTRADAS) {
+        throw new Error(`Limite máximo de ${MAX_PLANTAO_ENTRADAS} marcações mensais excedido.`);
       }
 
       await setDoc(doc(db, 'plantonistas_escala', areaAtualId, 'meses', anoMes), {
@@ -1423,8 +1435,8 @@ export function useEscala(user) {
               header: `${label.toUpperCase()} (${horario.toUpperCase()})`,
               horario,
               corHeader: String(t.corHeader || 'bg-[#0d2847] text-cyan-200 border-cyan-700/50'),
-              minNormal: Math.min(20, Math.max(1, Number(t.minNormal) || 1)),
-              minAtencao: Math.min(20, Math.max(0, Number(t.minAtencao) ?? 1)),
+              minNormal: Math.min(20, Math.max(1, Math.round(Number(t.minNormal) || 1))),
+              minAtencao: Math.min(20, Math.max(0, Math.round(Number(t.minAtencao) ?? 1))),
               operacional24x7: t.operacional24x7 !== false,
             };
           })
@@ -1484,7 +1496,7 @@ export function useEscala(user) {
         .slice(0, 80);
 
       if (emailOriginal && emailOriginal !== emailNorm) {
-        if (usuariosAutorizados.some((u) => u.email === emailNorm)) {
+        if (usuariosAutorizados.some((u) => (u.email || u.id) === emailNorm)) {
           throw new Error('Já existe outro perfil cadastrado com este novo e-mail.');
         }
         const operacoes = [
@@ -1511,7 +1523,7 @@ export function useEscala(user) {
         return;
       }
 
-      const existente = usuariosAutorizados.find((u) => u.email === emailNorm);
+      const existente = usuariosAutorizados.find((u) => (u.email || u.id) === emailNorm);
 
       await setDoc(
         doc(db, 'usuarios_autorizados', emailNorm),
@@ -1738,7 +1750,7 @@ export function useEscala(user) {
       });
 
       await executarOperacoesEmLotes(operacoes);
-    });
+    }, BATCH_WRITE_TIMEOUT_MS);
 
   // --- OPERAÇÕES DA ESCALA PRINCIPAL ---
 
@@ -1746,6 +1758,9 @@ export function useEscala(user) {
     executarComTratamento(async () => {
       exigirGestorOnline();
       if (!SAFE_ID_REGEX.test(String(analistaId || ''))) throw new Error('Colaborador inválido.');
+      if (!equipe.some((m) => m.id === analistaId)) {
+        throw new Error('Colaborador não pertence à área selecionada.');
+      }
       if (!validarDataISO(data)) throw new Error('Data inválida.');
       if (!STATUS_VALIDOS.has(status)) throw new Error('Status inválido.');
 
@@ -1766,6 +1781,9 @@ export function useEscala(user) {
       if (!SAFE_ID_REGEX.test(String(analistaId || '')) || !validarDataISO(data)) {
         throw new Error('Parâmetros inválidos.');
       }
+      if (!equipe.some((m) => m.id === analistaId)) {
+        throw new Error('Colaborador não pertence à área selecionada.');
+      }
       await deleteDoc(doc(db, 'excecoes', `${analistaId}_${data}`));
     });
 
@@ -1776,7 +1794,8 @@ export function useEscala(user) {
       if (!validarDataISO(dataInicioISO)) throw new Error('Data de início inválida.');
 
       const membro = equipe.find((m) => m.id === analistaId);
-      const escalaAtual = ESCALAS_VALIDAS.has(membro?.escala) ? membro.escala : '4x2';
+      if (!membro) throw new Error('Colaborador não pertence à área selecionada.');
+      const escalaAtual = ESCALAS_VALIDAS.has(membro.escala) ? membro.escala : '4x2';
 
       const operacoes = [
         {
@@ -1804,6 +1823,9 @@ export function useEscala(user) {
     executarComTratamento(async () => {
       exigirGestorOnline();
       if (!SAFE_ID_REGEX.test(String(analistaId || ''))) throw new Error('Colaborador inválido.');
+      if (!equipe.some((m) => m.id === analistaId)) {
+        throw new Error('Colaborador não pertence à área selecionada.');
+      }
       if (!validarDataISO(dataInicio) || !validarDataISO(dataFim)) throw new Error('Período inválido.');
       if (!STATUS_VALIDOS.has(status)) throw new Error('Status inválido.');
 
@@ -1855,7 +1877,7 @@ export function useEscala(user) {
         ref: doc(db, 'excecoes', chave),
       }));
       await executarOperacoesEmLotes(operacoes);
-    });
+    }, BATCH_WRITE_TIMEOUT_MS);
 
   const salvarMembroEquipe = (membro) =>
     executarComTratamento(async () => {
@@ -1864,15 +1886,55 @@ export function useEscala(user) {
       if (!nomeLimpo) throw new Error('O nome do colaborador é obrigatório.');
 
       const baseSlug = criarSlugSeguro(nomeLimpo);
-      const id =
-        membro.id ||
-        (areaAtualId === AREA_PADRAO_ID ? baseSlug : `${areaAtualId}-${baseSlug}`);
+      let id = membro.id;
 
-      if (!SAFE_ID_REGEX.test(id)) throw new Error('Identificador de colaborador inválido.');
+      if (!id) {
+        const candidato =
+          areaAtualId === AREA_PADRAO_ID ? baseSlug : `${areaAtualId}-${baseSlug}`;
+        if (!candidato || !SAFE_ID_REGEX.test(candidato)) {
+          throw new Error('Identificador de colaborador inválido.');
+        }
+        id = candidato;
+        let contador = 2;
+        while (equipeBruta.some((m) => m.id === id)) {
+          id = `${candidato.slice(0, 66)}-${contador}`;
+          contador += 1;
+        }
+      } else if (!SAFE_ID_REGEX.test(id)) {
+        throw new Error('Identificador de colaborador inválido.');
+      }
 
       const emailNorm = String(membro.email || '').trim().toLowerCase().slice(0, 120);
       if (emailNorm && !validarEmailFormato(emailNorm)) {
         throw new Error('Formato de e-mail inválido.');
+      }
+
+      const anterior = equipe.find((m) => m.id === id);
+      const emailAnterior = String(anterior?.email || '').trim().toLowerCase();
+      const emailParaSync = isMasterAdmin ? emailNorm : emailAnterior;
+
+      if (isMasterAdmin && emailParaSync && !ADMIN_EMAILS_NORM.includes(emailParaSync)) {
+        const existenteCheck = usuariosAutorizados.find((u) => (u.email || u.id) === emailParaSync);
+        if (existenteCheck) {
+          if (
+            existenteCheck.role === 'visualizador' ||
+            (existenteCheck.role === 'gestor' && !existenteCheck.analistaId)
+          ) {
+            throw new Error(
+              'Este e-mail já está cadastrado em "Perfis Visualização & Gestão". Remova-o de lá antes de vinculá-lo à grade.'
+            );
+          }
+          if (
+            existenteCheck.areaId &&
+            existenteCheck.areaId !== 'todas' &&
+            normalizarAreaId(existenteCheck.areaId) !== areaAtualId &&
+            existenteCheck.analistaId !== id
+          ) {
+            throw new Error(
+              `Este e-mail já está vinculado à área "${existenteCheck.areaId}". Use outro e-mail para manter o isolamento por área.`
+            );
+          }
+        }
       }
 
       const turnosValidosArea = new Set((areaAtual.turnos || []).map((t) => t.id));
@@ -1884,10 +1946,13 @@ export function useEscala(user) {
       const cargoLimpo = String(membro.cargo || 'Analista').trim().slice(0, 80);
 
       const operacoes = [];
-      const anterior = equipe.find((m) => m.id === id);
-      const emailAnterior = String(anterior?.email || '').trim().toLowerCase();
 
-      if (isMasterAdmin && emailAnterior && emailAnterior !== emailNorm && !ADMIN_EMAILS_NORM.includes(emailAnterior)) {
+      if (
+        isMasterAdmin &&
+        emailAnterior &&
+        emailAnterior !== emailNorm &&
+        !ADMIN_EMAILS_NORM.includes(emailAnterior)
+      ) {
         operacoes.push({
           tipo: 'delete',
           ref: doc(db, 'usuarios_autorizados', emailAnterior),
@@ -1909,15 +1974,14 @@ export function useEscala(user) {
           cargo: cargoLimpo,
           turno: turnoValido,
           escala: escalaValida,
-          ordem: Math.min(200, Math.max(1, Number(membro.ordem) || 1)),
+          ordem: Math.min(200, Math.max(1, Math.round(Number(membro.ordem) || 1))),
           dataBase: dataBaseValida,
           ativo: true,
         },
       });
 
-      const emailParaSync = isMasterAdmin ? emailNorm : emailAnterior;
       if (isMasterAdmin && emailParaSync && !ADMIN_EMAILS_NORM.includes(emailParaSync)) {
-        const existente = usuariosAutorizados.find((u) => u.email === emailParaSync);
+        const existente = usuariosAutorizados.find((u) => (u.email || u.id) === emailParaSync);
         operacoes.push({
           tipo: 'set',
           ref: doc(db, 'usuarios_autorizados', emailParaSync),
@@ -2009,6 +2073,9 @@ export function useEscala(user) {
   const popularEquipeInicial = () =>
     executarComTratamento(async () => {
       exigirGestorOnline();
+      if (areaAtualId !== AREA_PADRAO_ID) {
+        throw new Error('A importação da equipe padrão (14) está disponível apenas para a área NOC 24×7.');
+      }
       const operacoes = EQUIPE_INICIAL.map((membro) => {
         const { id, ...dados } = membro;
         return {
@@ -2051,7 +2118,7 @@ export function useEscala(user) {
               cargo: String(resto.cargo || 'Analista').trim().slice(0, 80),
               turno: turnosValidosArea.has(resto.turno) ? resto.turno : primeiroTurnoId,
               escala: ESCALAS_VALIDAS.has(resto.escala) ? resto.escala : '4x2',
-              ordem: Math.min(200, Math.max(1, Number(resto.ordem) || 1)),
+              ordem: Math.min(200, Math.max(1, Math.round(Number(resto.ordem) || 1))),
               dataBase: validarDataISO(resto.dataBase) ? resto.dataBase : '2026-12-01',
               ativo: resto.ativo !== false,
             },
@@ -2090,7 +2157,7 @@ export function useEscala(user) {
       }
 
       await executarOperacoesEmLotes(operacoes);
-    });
+    }, BATCH_WRITE_TIMEOUT_MS);
 
   return {
     usuarioAtivo,
